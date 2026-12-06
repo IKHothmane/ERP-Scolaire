@@ -1,0 +1,120 @@
+import { db } from './db.js';
+
+const round2 = (x) => (x == null ? null : Math.round(x * 100) / 100);
+
+export function mention(avg) {
+  if (avg == null) return '';
+  if (avg >= 16) return 'Très bien';
+  if (avg >= 14) return 'Bien';
+  if (avg >= 12) return 'Assez bien';
+  if (avg >= 10) return 'Passable';
+  return 'Insuffisant';
+}
+
+/** Subjects of a class with their coefficient (class_subjects, coef from level_subjects). */
+export function classSubjects(classId) {
+  return db.prepare(`
+    SELECT cs.subject_id, s.name, s.name_ar, cs.teacher_id,
+           COALESCE((SELECT ls.coef FROM level_subjects ls WHERE ls.level_id=c.level_id AND ls.subject_id=cs.subject_id
+                     AND ls.track IN ('', c.track) ORDER BY ls.track DESC LIMIT 1), 1) AS coef,
+           t.first_name || ' ' || t.last_name AS teacher
+    FROM class_subjects cs JOIN classes c ON c.id=cs.class_id JOIN subjects s ON s.id=cs.subject_id
+    LEFT JOIN teachers t ON t.id=cs.teacher_id
+    WHERE cs.class_id=? ORDER BY s.name`).all(classId);
+}
+
+function semesterAverages(classId, semester) {
+  // per student & subject weighted average, normalised to /20; absent grades ignored
+  const rows = db.prepare(`
+    SELECT g.student_id, a.subject_id, SUM(g.value / a.max_score * 20 * a.weight) AS total, SUM(a.weight) AS w
+    FROM grades g JOIN assessments a ON a.id=g.assessment_id
+    WHERE a.class_id=? AND a.semester=? AND g.absent=0 AND g.value IS NOT NULL
+    GROUP BY g.student_id, a.subject_id`).all(classId, semester);
+  const map = new Map(); // student -> subject -> avg
+  for (const r of rows) {
+    if (!map.has(r.student_id)) map.set(r.student_id, new Map());
+    map.get(r.student_id).set(r.subject_id, r.total / r.w);
+  }
+  return map;
+}
+
+/** semester: 1, 2 or 0 (annual = mean of the two semesters). */
+export function classResults(classId, semester) {
+  const subjects = classSubjects(classId);
+  const students = db.prepare(`SELECT id, first_name, last_name, massar FROM students
+    WHERE class_id=? AND status='inscrit' ORDER BY last_name, first_name`).all(classId);
+  const sems = semester === 0 ? [1, 2] : [semester];
+  const per = sems.map((s) => semesterAverages(classId, s));
+
+  const subjAvg = (sid, subId) => {
+    const vals = per.map((m) => m.get(sid)?.get(subId)).filter((v) => v != null);
+    if (semester === 0 && vals.length < 2) return vals.length ? vals[0] : null;
+    return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  };
+
+  const out = students.map((st) => {
+    const avgs = {};
+    let num = 0, den = 0;
+    for (const sub of subjects) {
+      const v = subjAvg(st.id, sub.subject_id);
+      avgs[sub.subject_id] = v == null ? null : round2(v);
+      if (v != null) { num += v * sub.coef; den += sub.coef; }
+    }
+    const general = den ? round2(num / den) : null;
+    return { ...st, avgs, general, mention: mention(general) };
+  });
+
+  const ranked = out.filter((s) => s.general != null).sort((a, b) => b.general - a.general);
+  let lastScore = null, lastRank = 0;
+  ranked.forEach((s, i) => {
+    if (s.general !== lastScore) { lastRank = i + 1; lastScore = s.general; }
+    s.rank = lastRank;
+  });
+
+  const classAvg = {};
+  for (const sub of subjects) {
+    const vals = out.map((s) => s.avgs[sub.subject_id]).filter((v) => v != null);
+    classAvg[sub.subject_id] = vals.length ? round2(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
+  }
+  const gens = ranked.map((s) => s.general);
+  return {
+    classId, semester, subjects, students: out, classAvg,
+    stats: {
+      count: out.length, graded: gens.length,
+      average: gens.length ? round2(gens.reduce((a, b) => a + b, 0) / gens.length) : null,
+      max: gens.length ? Math.max(...gens) : null,
+      min: gens.length ? Math.min(...gens) : null,
+      passing: gens.filter((g) => g >= 10).length,
+    },
+  };
+}
+
+export function bulletin(studentId, semester) {
+  const st = db.prepare(`SELECT s.*, c.name AS class_name, c.track, c.level_id, l.name AS level_name, l.cycle, y.label AS year
+    FROM students s LEFT JOIN classes c ON c.id=s.class_id LEFT JOIN levels l ON l.id=c.level_id
+    LEFT JOIN years y ON y.id=c.year_id WHERE s.id=?`).get(studentId);
+  if (!st || !st.class_id) return null;
+  const res = classResults(st.class_id, semester);
+  const me = res.students.find((x) => x.id === studentId);
+  if (!me) return null;
+  const abs = db.prepare(`SELECT
+      SUM(CASE WHEN kind='absence' THEN 1 ELSE 0 END) AS absences,
+      SUM(CASE WHEN kind='absence' AND justified=1 THEN 1 ELSE 0 END) AS justified,
+      SUM(CASE WHEN kind='retard' THEN 1 ELSE 0 END) AS retards
+    FROM attendance WHERE student_id=?`).get(studentId);
+  const lines = res.subjects.map((s) => ({
+    subject: s.name, subject_ar: s.name_ar, coef: s.coef, teacher: s.teacher,
+    average: me.avgs[s.subject_id], class_average: res.classAvg[s.subject_id],
+  }));
+  const decision = semester === 0 && me.general != null
+    ? (me.general >= 10 ? 'Admis(e) en classe supérieure (proposition)' : 'Passage non acquis, à examiner en conseil de classe') : null;
+  return {
+    student: { id: st.id, massar: st.massar, first_name: st.first_name, last_name: st.last_name,
+      birth_date: st.birth_date, gender: st.gender },
+    class: st.class_name, level: st.level_name, cycle: st.cycle, year: st.year, semester,
+    lines, general: me.general, rank: me.rank ?? null, class_size: res.stats.graded,
+    class_average: res.stats.average, class_max: res.stats.max, class_min: res.stats.min,
+    mention: me.mention, attendance: { absences: abs.absences || 0, justified: abs.justified || 0, retards: abs.retards || 0 },
+    decision,
+  };
+}
