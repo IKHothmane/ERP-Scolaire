@@ -1,3 +1,5 @@
+import { workspace } from './workspace.js';
+import { renderDashboard } from './dashboard.js';
 /* ERP Scolaire - interface (vanilla JS, DOM sans innerHTML : pas d'injection possible) */
 const $app = document.getElementById('app');
 let ME = null;
@@ -10,6 +12,106 @@ const AR = {
   'Transport': 'النقل المدرسي', 'Discipline': 'الانضباط', 'E-learning': 'التعليم عن بعد', 'Visioconférence': 'المحاضرات المرئية', 'Messagerie': 'المراسلة', 'Comptabilité': 'المحاسبة', 'Documents': 'الوثائق', 'Import Massar': 'استيراد مسار', 'Sauvegardes': 'النسخ الاحتياطية',
   'Enregistrer': 'حفظ', 'Annuler': 'إلغاء', 'Ajouter': 'إضافة', 'Modifier': 'تعديل', 'Supprimer': 'حذف', 'Rechercher': 'بحث', 'Imprimer': 'طباعة',
 };
+Object.assign(AR, {
+  "Scolarité": "الشؤون الدراسية",
+  "Gestion": "التدبير",
+  "Communication": "التواصل",
+  "Administration": "الإدارة",
+  "Navigation": "التنقل",
+  "Afficher ou réduire le menu": "عرض القائمة أو طيها",
+  "Favoris": "المفضلة",
+  "Ajouter ou retirer des favoris": "إضافة إلى المفضلة أو إزالتها",
+  "Rechercher une page": "البحث عن صفحة",
+  "Recherche globale": "البحث العام",
+  "Aucun résultat": "لا توجد نتائج",
+  "Dossiers élèves": "ملفات التلاميذ",
+  "Chargement…": "جارٍ التحميل…",
+  "Année scolaire": "السنة الدراسية",
+  "Le serveur utilise une ancienne version du tableau de bord. Redémarrez le serveur local, puis rechargez la page.": "يستخدم الخادم إصدارًا قديمًا من لوحة القيادة. أعد تشغيل الخادم المحلي ثم حدّث الصفحة.",
+  "Notifications": "الإشعارات",
+  "Compte utilisateur": "حساب المستخدم",
+  "Changer de langue": "تغيير اللغة",
+  "Mot de passe": "كلمة المرور",
+  "Fil d’Ariane": "مسار التنقل",
+  "Pilotage": "الإدارة المدرسية",
+  "Fermer le menu": "إغلاق القائمة",
+  "ERP Scolaire": "الإدارة المدرسية",
+  "Administrateur": "مدير النظام",
+  "Directeur": "المدير",
+  "Secrétaire": "السكرتير",
+  "Comptable": "المحاسب",
+  "Enseignant": "الأستاذ",
+  "Parent": "ولي الأمر",
+  "Élève": "التلميذ",
+  "Période": "الفترة",
+  "Cycle": "السلك",
+  "Classe": "القسم",
+  "Personnaliser": "تخصيص",
+  "Exporter": "تصدير",
+  "Imprimer / PDF": "طباعة / PDF",
+  "Filtres": "التصفية",
+  "Tous les cycles": "جميع الأسلاك",
+  "Toutes les classes": "جميع الأقسام",
+  "Année entière": "السنة كاملة",
+  "Semestre 1": "الأسدوس الأول",
+  "Semestre 2": "الأسدوس الثاني",
+  "Primaire": "الابتدائي",
+  "Collège": "الإعدادي",
+  "Lycée": "الثانوي التأهيلي",
+  "Licence d’évaluation": "رخصة تجريبية",
+  "jours restants": "أيام متبقية",
+  "Licence expirée · lecture seule": "انتهت الرخصة · القراءة فقط",
+  "Licence": "الرخصة",
+  "Gérer la licence": "إدارة الرخصة",
+  "Effectifs": "الأعداد",
+  "Mois": "الشهر",
+  "Voir les valeurs": "عرض القيم",
+  "Encaissements mensuels": "المقبوضات الشهرية",
+  "Paiements valides par mois · MAD": "الدفعات المعتمدة حسب الشهر · درهم",
+  "Situation financière": "الوضع المالي",
+  "Factures émises sur la période": "الفواتير الصادرة خلال الفترة",
+  "Taux de recouvrement": "نسبة التحصيل",
+  "Facturé": "المبلغ المفوتر",
+  "Encaissé": "المبلغ المحصل",
+  "Reste à encaisser": "المبلغ المتبقي",
+  "Échéances futures": "المبالغ المستحقة مستقبلاً",
+  "Effectifs par niveau": "الأعداد حسب المستوى",
+  "Évolution des inscriptions": "تطور التسجيلات",
+  "Dates d’entrée enregistrées": "تواريخ التسجيل المسجلة",
+  "Présence": "الحضور",
+  "Retards": "التأخرات",
+  "Taux de présence": "نسبة الحضور",
+  "Le total des présences n’est pas enregistré.": "إجمالي الحضور غير مسجل.",
+  "Résultats scolaires": "النتائج الدراسية",
+  "Taux de réussite": "نسبة النجاح",
+  "Élèves évalués": "التلاميذ المقيّمون",
+  "Moyenne ≥ 10/20": "المعدل ≥ 10/20",
+  "Alertes et impayés": "التنبيهات والفواتير غير المسددة",
+  "Factures en retard": "الفواتير المتأخرة",
+  "Consulter les factures": "عرض الفواتير",
+  "Calendrier scolaire": "التقويم المدرسي",
+  "Début de période": "بداية الفترة",
+  "Fin de période": "نهاية الفترة",
+  "Échéances à encaisser": "مواعيد التحصيل",
+  "Tâches administratives": "المهام الإدارية",
+  "Suivre les factures en retard": "متابعة الفواتير المتأخرة",
+  "Suivre les prêts en cours": "متابعة الإعارات الجارية",
+  "Activités récentes": "الأنشطة الأخيرة",
+  "Début du semestre 2": "بداية الأسدوس الثاني",
+  "Montant en retard": "المبلغ المتأخر",
+  "Prévisions d’encaissement": "توقعات التحصيل",
+  "Soldes dus par mois d’échéance · MAD": "الأرصدة المستحقة حسب شهر الاستحقاق · درهم",
+  "Appels comptabilisés": "عمليات تسجيل الحضور المحتسبة",
+  "Aucun appel avec effectif enregistré.": "لا توجد عمليات حضور بإجمالي مسجل.",
+  "Mes enfants": "أبنائي",
+  "Mon dossier": "ملفي",
+  "Mes classes": "أقسامي",
+  "Scolarité et paiements": "الرسوم المدرسية والدفعات",
+  "Solde à régler": "الرصيد المطلوب سداده",
+  "Aucune annonce": "لا توجد إعلانات",
+  "Actions rapides": "إجراءات سريعة",
+  "Aucune donnée pour cette période": "لا توجد بيانات لهذه الفترة"
+});
 const t = (s) => (LANG === 'ar' && AR[s]) || s;
 
 /* ---------- helpers ---------- */
@@ -28,8 +130,10 @@ function h(tag, attrs, ...kids) {
 async function api(path, opts = {}) {
   const res = await fetch('/api' + path, { method: opts.method || 'GET', headers: opts.body ? { 'Content-Type': 'application/json' } : {}, body: opts.body ? JSON.stringify(opts.body) : undefined });
   let data = null; try { data = await res.json(); } catch { /* vide */ }
-  if (res.status === 401 && !path.startsWith('/auth')) { ME = null; render(); throw new Error('Session expirée'); }
-  if (!res.ok) throw new Error((data && data.error) || `Erreur ${res.status}`);
+  if (res.status === 401 && !path.startsWith('/auth') && !path.startsWith('/setup')) { ME = null; render(); throw new Error('Session expirée'); }
+  if (!res.ok) { const e = new Error((data && data.error) || `Erreur ${res.status}`); e.status = res.status; throw e; }
+  const total = res.headers.get('X-Total-Count');
+  if (total != null && Array.isArray(data)) Object.defineProperty(data, 'total', { value: Number(total) });
   return data;
 }
 const money = (n) => (Number(n) || 0).toLocaleString('fr-MA', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MAD';
@@ -75,6 +179,17 @@ async function buildForm(fields, data = {}) {
   return { nodes, values: () => Object.fromEntries(Object.entries(inputs).map(([k, i]) => [k, i.value === '' ? null : i.value])) };
 }
 
+const PAGE = 100;
+/** Barre de pagination : go(offset) est appelé au changement de page. */
+function pager(total, offset, go) {
+  if (!total || total <= PAGE) return h('span');
+  const pages = Math.ceil(total / PAGE), cur = Math.floor(offset / PAGE) + 1;
+  return h('div', { class: 'bar', style: 'margin-top:10px;align-items:center' },
+    h('button', { class: 'sec sm', disabled: cur <= 1, onclick: () => go((cur - 2) * PAGE) }, '‹'),
+    h('span', { class: 'muted' }, `Page ${cur} / ${pages} — ${total} enregistrements`),
+    h('button', { class: 'sec sm', disabled: cur >= pages, onclick: () => go(cur * PAGE) }, '›'));
+}
+
 const opt = (rows, label, value = 'id') => rows.map((r) => ({ value: r[value], label: typeof label === 'function' ? label(r) : r[label] }));
 const loaders = {
   classes: async () => opt(await api('/classes'), 'name'),
@@ -82,15 +197,15 @@ const loaders = {
   subjects: async () => opt(await api('/subjects'), 'name'),
   teachers: async () => opt(await api('/teachers'), (r) => `${r.last_name} ${r.first_name}`),
   years: async () => opt(await api('/years'), 'label'),
-  students: async () => opt(await api('/students'), (r) => `${r.last_name} ${r.first_name}`),
+  students: async () => opt(await api('/students?limit=5000'), (r) => `${r.last_name} ${r.first_name}`),
 };
 
 /* ---------- generic list page ---------- */
 function listPage(cfg) {
-  return async (root) => {
+  return async (root, initialSearch) => {
     const canW = cfg.write ? can(...cfg.write) : false;
     root.append(h('h1', { class: 't' }, t(cfg.title)));
-    const q = h('input', { placeholder: t('Rechercher') + '...', class: 'grow' });
+    const q = h('input', { placeholder: t('Rechercher') + '...', class: 'grow', value: cfg.search ? initialSearch : null });
     const bar = h('div', { class: 'bar' });
     if (cfg.search) bar.append(q);
     const filters = {};
@@ -101,13 +216,18 @@ function listPage(cfg) {
     }
     if (canW) bar.append(h('button', { onclick: () => edit() }, '+ ' + t('Ajouter')));
     const box = h('div', { class: 'tw' });
-    root.append(bar, box);
+    const pg = h('div');
+    root.append(bar, box, pg);
+    let offset = 0;
 
-    async function load() {
+    async function load(keepOffset) {
+      if (keepOffset !== true) offset = 0;
       const p = new URLSearchParams();
+      p.set('limit', String(PAGE)); p.set('offset', String(offset));
       if (q.value) p.set('q', q.value);
       for (const [k, s] of Object.entries(filters)) if (s.value) p.set(k, s.value);
       const rows = await api(`/${cfg.endpoint}?${p}`);
+      pg.replaceChildren(pager(rows.total, offset, (o) => { offset = o; load(true); }));
       const lookups = {};
       for (const c of cfg.cols) if (c.lookup) lookups[c.k] = Object.fromEntries((await loaders[c.lookup]()).map((o) => [o.value, o.label]));
       const tb = h('tbody');
@@ -120,7 +240,7 @@ function listPage(cfg) {
           tr.append(h('td', { class: c.cls }, v == null ? '' : v));
         }
         const acts = h('td', { class: 'right nowrap' });
-        for (const a of cfg.actions || []) acts.append(h('button', { class: 'sec sm', onclick: () => a.run(r, load) }, a.label), ' ');
+        for (const a of cfg.actions || []) acts.append(h('button', { class: 'sec sm', onclick: () => a.run(r, () => load(true)) }, a.label), ' ');
         if (canW) acts.append(h('button', { class: 'sec sm', onclick: () => edit(r) }, t('Modifier')), ' ', h('button', { class: 'bad sm', onclick: () => del(r) }, t('Supprimer')));
         tr.append(acts);
         tb.append(tr);
@@ -131,13 +251,18 @@ function listPage(cfg) {
       const form = await buildForm(cfg.fields, row || {});
       modal((row ? t('Modifier') : t('Ajouter')) + ' — ' + t(cfg.title), form.nodes, async () => {
         const v = form.values();
-        if (row) await api(`/${cfg.endpoint}/${row.id}`, { method: 'PUT', body: v }); else await api(`/${cfg.endpoint}`, { method: 'POST', body: v });
-        await load();
+        const send = (body) => (row ? api(`/${cfg.endpoint}/${row.id}`, { method: 'PUT', body }) : api(`/${cfg.endpoint}`, { method: 'POST', body }));
+        try { await send(v); } catch (e) {
+          // capacité de classe atteinte ou doublon probable : la direction peut confirmer et forcer
+          if (e.status === 409 && cfg.endpoint === 'students' && /complète|doublon/.test(e.message) && confirm(`${e.message}\n\nConfirmer et forcer ?`)) await send({ ...v, force: true });
+          else throw e;
+        }
+        await load(true);
       });
     }
     async function del(row) {
       if (!confirm('Supprimer cet enregistrement ?')) return;
-      try { await api(`/${cfg.endpoint}/${row.id}`, { method: 'DELETE' }); await load(); } catch (e) { toast(e.message, true); }
+      try { await api(`/${cfg.endpoint}/${row.id}`, { method: 'DELETE' }); await load(true); } catch (e) { toast(e.message, true); }
     }
     let timer; q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(load, 250); });
     Object.values(filters).forEach((s) => s.addEventListener('change', load));
@@ -157,21 +282,13 @@ const F = {
 const PAGES = {};
 
 PAGES.dashboard = async (root) => {
-  const d = await api('/dashboard');
-  root.append(h('h1', { class: 't' }, t('Tableau de bord')));
-  if (d.counts) {
-    root.append(h('div', { class: 'cards' }, ...[['Élèves', d.counts.students], ['Parents', d.counts.parents], ['Enseignants', d.counts.teachers], ['Personnel', d.counts.staff], ['Classes', d.counts.classes], ['Absences aujourd\'hui', d.absences_today], ['Absences (7 jours)', d.absences_week], ['Prêts en cours', d.loans_open]].map(([l, v]) => h('div', { class: 'kpi' }, h('b', {}, v), h('span', {}, t(l))))));
-    if (d.finance) root.append(h('div', { class: 'cards' }, ...[['Facturé', money(d.finance.billed)], ['Encaissé', money(d.finance.collected)], ['Reste à encaisser', money(d.finance.outstanding)], ['Factures en retard', d.finance.overdue]].map(([l, v]) => h('div', { class: 'kpi' }, h('b', {}, v), h('span', {}, l)))));
-    const max = Math.max(1, ...d.by_level.map((x) => x.n));
-    root.append(h('div', { class: 'card' }, h('h3', {}, 'Effectifs par niveau'), h('div', { class: 'bars' }, ...d.by_level.map((x) => h('div', { class: 'r' }, h('span', {}, x.name), h('div', {}, h('div', { class: 'b', style: `width:${(x.n / max) * 100}%` })), h('b', {}, x.n))))),
-      h('div', { class: 'card' }, h('h3', {}, 'Par cycle'), h('div', { class: 'cards' }, ...d.by_cycle.map((x) => h('div', { class: 'kpi' }, h('b', {}, x.n), h('span', {}, CYCLE[x.cycle]))))));
-  }
-  if (d.children) root.append(h('div', { class: 'card' }, h('h3', {}, ME.role === 'parent' ? 'Mes enfants' : 'Mon dossier'), ...d.children.map((c) => h('p', {}, `${c.last_name} ${c.first_name} — ${c.class_name || ''} `, h('a', { href: '#bulletins' }, 'Bulletin')))));
-  if (d.classes) root.append(h('div', { class: 'card' }, h('h3', {}, 'Mes classes'), h('p', {}, d.classes.map((c) => c.name).join(' · '))));
-  root.append(h('div', { class: 'card' }, h('h3', {}, t('Annonces')), ...(d.announcements.length ? d.announcements.map((a) => h('p', {}, h('b', {}, a.title), ' ', h('span', { class: 'muted' }, fdate(a.created_on)), h('br'), a.body)) : [h('p', { class: 'muted' }, 'Aucune annonce')])));
+  const view = WORKSPACE;
+  const year = await view.metadata;
+  if (!root.isConnected) return;
+  await renderDashboard(root, { h, api, t, lang: LANG, user: ME, year: year.value, allowed: view.allowed, cycleNames: CYCLE, refresh: route });
 };
 
-PAGES.students = async (root) => {
+PAGES.students = async (root, initialSearch) => {
   const cfg = {
     title: 'Élèves', endpoint: 'students', search: true, write: ['admin', 'directeur', 'secretaire'],
     filters: [{ k: 'class_id', label: 'Toutes les classes', load: loaders.classes }],
@@ -193,7 +310,7 @@ PAGES.students = async (root) => {
       ].filter(Boolean));
     } }],
   };
-  await listPage(cfg)(root);
+  await listPage(cfg)(root, initialSearch);
 };
 
 PAGES.parents = listPage({ title: 'Parents', endpoint: 'parents', search: true, write: ['admin', 'directeur', 'secretaire'],
@@ -283,11 +400,12 @@ PAGES.attendance = async (root) => {
   if (!classes.length) { root.append(h('p', { class: 'muted' }, 'Aucune classe')); return; }
   const sel = h('select', {}, ...classes.map((c) => h('option', { value: c.id }, c.name)));
   const date = h('input', { type: 'date', value: todayIso() });
+  const period = h('select', { title: 'Séance' }, h('option', { value: '0' }, 'Journée'), ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => h('option', { value: String(n) }, `Séance ${n}`)));
   const box = h('div', { class: 'tw' });
   const canW = can('admin', 'directeur', 'secretaire', 'enseignant');
   async function draw() {
     const [studs, recs] = await Promise.all([api(`/classes/${sel.value}/students`), api(`/attendance?class_id=${sel.value}&date=${date.value}`)]);
-    const state = new Map(recs.map((r) => [r.student_id, r]));
+    const state = new Map(recs.filter((r) => String(r.period ?? 0) === period.value).map((r) => [r.student_id, r]));
     const rows = studs.map((s) => {
       const cur = state.get(s.id);
       const kind = h('select', { disabled: !canW }, h('option', { value: '' }, 'Présent'), h('option', { value: 'absence' }, 'Absent'), h('option', { value: 'retard' }, 'Retard'));
@@ -301,13 +419,13 @@ PAGES.attendance = async (root) => {
     save.onclick = async () => {
       try {
         const records = rows.filter((r) => r.kind.value).map((r) => ({ student_id: r.s.id, kind: r.kind.value, minutes: r.min.value, justified: r.just.checked, reason: r.reason.value }));
-        await api('/attendance/bulk', { method: 'POST', body: { class_id: Number(sel.value), date: date.value, records } }); toast('Appel enregistré');
+        await api('/attendance/bulk', { method: 'POST', body: { class_id: Number(sel.value), date: date.value, period: Number(period.value), records } }); toast('Appel enregistré');
       } catch (e) { toast(e.message, true); }
     };
   }
   const save = h('button', {}, 'Enregistrer l\'appel');
-  [sel, date].forEach((e) => e.addEventListener('change', draw));
-  root.append(h('div', { class: 'bar' }, sel, date, canW ? save : ''), box); await draw();
+  [sel, date, period].forEach((e) => e.addEventListener('change', draw));
+  root.append(h('div', { class: 'bar' }, sel, date, period, canW ? save : ''), box); await draw();
 };
 
 PAGES.grades = async (root) => {
@@ -399,25 +517,37 @@ PAGES.finance = async (root) => {
   const cls = h('select', {}, h('option', { value: '' }, 'Toutes les classes'));
   if (isStaff()) for (const c of await api('/classes')) cls.append(h('option', { value: c.id }, c.name));
   const box = h('div', { class: 'tw' });
+  const pgInv = h('div');
+  let offsetInv = 0;
   const SL = { payee: ['Payée', 'ok'], impayee: ['Impayée', 'bad'], partielle: ['Partielle', 'warn'], a_payer: ['À payer', 'mut'] };
   async function draw() {
     const p = new URLSearchParams(); if (status.value) p.set('status', status.value); if (cls.value) p.set('class_id', cls.value);
-    const rows = (await api(`/invoices?${p}`)).slice(0, 400);
+    p.set('limit', String(PAGE)); p.set('offset', String(offsetInv));
+    const rows = await api(`/invoices?${p}`);
+    pgInv.replaceChildren(pager(rows.total, offsetInv, (o) => { offsetInv = o; draw(); }));
     box.replaceChildren(h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'N°'), h('th', {}, 'Élève'), h('th', {}, 'Libellé'), h('th', {}, 'Échéance'), h('th', { class: 'right' }, 'Montant'), h('th', { class: 'right' }, 'Reste'), h('th', {}, 'Statut'), h('th'))),
       h('tbody', {}, ...rows.map((i) => h('tr', {}, h('td', {}, i.number), h('td', {}, `${i.last_name} ${i.first_name}`), h('td', {}, i.label), h('td', {}, fdate(i.due_date)), h('td', { class: 'right' }, money(i.due_total)), h('td', { class: 'right' }, money(i.balance)),
         h('td', {}, pill(...SL[i.status])), h('td', { class: 'right' }, canW && i.balance > 0 ? h('button', { class: 'sec sm', onclick: async () => {
           const f = await buildForm([F.num('amount', 'Montant (MAD)', true), F.enum('method', 'Mode', [['especes', 'Espèces'], ['cheque', 'Chèque'], ['virement', 'Virement'], ['carte', 'Carte']], true), F.date('paid_on', 'Date'), F.text('reference', 'Référence')], { amount: i.balance, method: 'especes', paid_on: todayIso() });
           modal(`Encaisser ${i.number}`, f.nodes, async () => { await api(`/invoices/${i.id}/payments`, { method: 'POST', body: f.values() }); await draw(); }, 'Encaisser'); } }, 'Encaisser') : '', ' ', i.balance < i.due_total ? h('button', { class: 'sec sm', onclick: async () => {
           const pays = await api(`/invoices/${i.id}/payments`);
-          modal(`Paiements ${i.number}`, [h('table', {}, h('tbody', {}, ...pays.map((x) => h('tr', {}, h('td', {}, fdate(x.paid_on)), h('td', {}, money(x.amount)), h('td', {}, x.method), h('td', {}, h('a', { href: `/api/pdf/recu/${x.id}`, target: '_blank', rel: 'noopener' }, 'Reçu PDF'))))))]); } }, 'Reçus') : ''))))));
+          modal(`Paiements ${i.number}`, [h('table', {}, h('tbody', {}, ...pays.map((x) => h('tr', {}, h('td', {}, fdate(x.paid_on)), h('td', {}, money(x.amount)), h('td', {}, x.method), h('td', {}, x.voided_at ? pill('annulé', 'bad') : h('a', { href: `/api/pdf/recu/${x.id}`, target: '_blank', rel: 'noopener' }, 'Reçu PDF')),
+            h('td', {}, canW && !x.voided_at ? h('button', { class: 'bad sm', onclick: async () => {
+              const reason = prompt('Motif de l\'annulation du paiement (chèque rejeté, erreur de saisie…) :');
+              if (!reason) return;
+              try { await api(`/payments/${x.id}/cancel`, { method: 'POST', body: { reason } }); toast('Paiement annulé (écriture inverse enregistrée)'); document.querySelector('.modal')?.remove(); await draw(); } catch (e) { toast(e.message, true); }
+            } }, 'Annuler') : '')))))]); } }, 'Reçus') : '', canW && i.paid === 0 ? h('button', { class: 'bad sm', onclick: async () => {
+          if (!confirm(`Annuler la facture ${i.number} ? (une écriture comptable inverse sera créée)`)) return;
+          try { await api(`/invoices/${i.id}/cancel`, { method: 'POST' }); toast('Facture annulée'); await draw(); } catch (e) { toast(e.message, true); }
+        } }, 'Annuler') : ''))))));
   }
   const gen = canW ? h('button', { class: 'sec', onclick: async () => {
     const plans = await api('/fee_plans'); const lv = Object.fromEntries((await api('/levels')).map((l) => [l.id, l.name]));
     const f = await buildForm([F.sel('fee_plan_id', 'Tarif', async () => plans.map((p) => ({ value: p.id, label: `${lv[p.level_id]} — ${p.label} (${money(p.amount)})` })), true), F.sel('class_id', 'Classe (facultatif)', loaders.classes), F.date('first_due', 'Première échéance', true)], { first_due: todayIso() });
     modal('Générer des factures', f.nodes, async () => { const v = f.values(); const r = await api('/invoices/generate', { method: 'POST', body: { ...v, fee_plan_id: Number(v.fee_plan_id) } }); toast(`${r.created} facture(s) créée(s)`); await draw(); }, 'Générer');
   } }, 'Générer des factures') : '';
-  [status, cls].forEach((e) => e.addEventListener('change', draw));
-  root.append(h('div', { class: 'bar' }, status, isStaff() ? cls : '', gen), box); await draw();
+  [status, cls].forEach((e) => e.addEventListener('change', () => { offsetInv = 0; draw(); }));
+  root.append(h('div', { class: 'bar' }, status, isStaff() ? cls : '', gen), box, pgInv); await draw();
 };
 
 PAGES.library = async (root) => {
@@ -470,7 +600,22 @@ PAGES.school = async (root) => {
   const f = await buildForm([F.text('name', 'Nom', true), F.text('name_ar', 'الاسم بالعربية'), F.text('city', 'Ville'), F.text('address', 'Adresse'), F.text('phone', 'Téléphone'), F.text('email', 'E-mail'), F.text('ice', 'ICE'), F.text('academie', 'Académie régionale (AREF)'), F.text('direction_provinciale', 'Direction provinciale')], s);
   const years = await api('/years');
   root.append(h('div', { class: 'card' }, ...f.nodes, can('admin', 'directeur') ? h('button', { onclick: async () => { try { await api('/school', { method: 'PUT', body: f.values() }); toast('Enregistré'); } catch (e) { toast(e.message, true); } } }, t('Enregistrer')) : ''),
-    h('div', { class: 'card' }, h('h3', {}, 'Années scolaires'), ...years.map((y) => h('p', {}, `${y.label} (${fdate(y.start_date)} → ${fdate(y.end_date)}) `, y.current ? pill('en cours', 'ok') : ''))));
+    h('div', { class: 'card' }, h('h3', {}, 'Années scolaires'), h('p', { class: 'muted' }, 'Le 2ᵉ semestre commence à la date indiquée (par défaut : milieu de l\'année) ; elle sert au calcul des absences des bulletins.'),
+      ...years.map((y) => h('p', {}, `${y.label} (${fdate(y.start_date)} → ${fdate(y.end_date)}) ${y.sem2_start ? '· S2 dès le ' + fdate(y.sem2_start) : ''} `, y.current ? pill('en cours', 'ok') : '', ' ',
+        can('admin', 'directeur') ? h('span', {},
+          h('button', { class: 'sec sm', onclick: async () => {
+            const f = await buildForm([F.text('label', 'Libellé', true), F.date('start_date', 'Début', true), F.date('end_date', 'Fin', true), F.date('sem2_start', 'Début du 2ᵉ semestre')], y);
+            modal(`Année ${y.label}`, f.nodes, async () => { await api(`/years/${y.id}`, { method: 'PUT', body: f.values() }); PAGES.school_reload?.(); location.reload(); });
+          } }, 'Modifier'), ' ',
+          y.current ? '' : h('button', { class: 'sec sm', onclick: async () => {
+            if (!confirm(`Définir ${y.label} comme année en cours ?`)) return;
+            try { await api(`/years/${y.id}`, { method: 'PUT', body: { current: 1 } }); location.reload(); } catch (e) { toast(e.message, true); }
+          } }, 'Définir en cours')) : '')),
+      can('admin', 'directeur') ? h('button', { onclick: async () => {
+        const y0 = new Date().getFullYear();
+        const f = await buildForm([F.text('label', 'Libellé (ex. 2027-2028)', true), F.date('start_date', 'Début', true), F.date('end_date', 'Fin', true), F.date('sem2_start', 'Début du 2ᵉ semestre')], { label: `${y0 + 1}-${y0 + 2}`, start_date: `${y0 + 1}-09-01`, end_date: `${y0 + 2}-06-30` });
+        modal('Nouvelle année scolaire', f.nodes, async () => { await api('/years', { method: 'POST', body: { ...f.values(), current: 0 } }); location.reload(); }, 'Créer');
+      } }, '+ Nouvelle année') : ''));
 };
 
 /* ---------- navigation ---------- */
@@ -483,32 +628,48 @@ const NAV = [
   ['users', 'Utilisateurs', ['admin']], ['audit', 'Journal', ['admin', 'directeur']], ['school', 'Établissement', ['admin', 'directeur']],
 ];
 
+let WORKSPACE;
+
 async function route() {
+  const view = WORKSPACE;
   const [page, arg] = (location.hash.slice(1) || 'dashboard').split('/');
-  const allowed = NAV.filter(([, , r]) => r.includes('*') || r.includes(ME.role));
-  const cur = allowed.find(([k]) => k === page) ? page : 'dashboard';
-  const content = document.querySelector('.content');
-  content.replaceChildren();
-  document.querySelectorAll('nav a').forEach((a) => a.classList.toggle('on', a.dataset.k === cur));
-  try { await PAGES[cur](content, arg); } catch (e) { content.append(h('div', { class: 'err' }, e.message)); }
+  const cur = view.allowed.has(page) ? page : 'dashboard';
+  const previous = view.content;
+  previous.cleanupCharts?.forEach((cleanup) => cleanup());
+  const content = h('main', { class: 'content', id: 'erp-content' });
+  previous.replaceWith(content);
+  view.content = content;
+  view.syncRoute();
+  try { await PAGES[cur](content, cur === 'students' && arg ? decodeURIComponent(arg) : arg); }
+  catch (error) { content.append(h('div', { class: 'err', role: 'alert' }, error.message)); }
 }
 
 function shell() {
-  document.documentElement.lang = LANG; document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
-  const links = NAV.filter(([, , r]) => r.includes('*') || r.includes(ME.role)).map(([k, label]) => h('a', { 'data-k': k, href: '#' + k }, t(label)));
-  const lang = h('button', { class: 'sec sm', onclick: () => { LANG = LANG === 'fr' ? 'ar' : 'fr'; localStorage.setItem('lang', LANG); shell(); route(); } }, LANG === 'fr' ? 'العربية' : 'Français');
-  const pwd = h('button', { class: 'sec sm', onclick: async () => {
-    const f = await buildForm([F.text('current', 'Mot de passe actuel', true), F.text('next', 'Nouveau mot de passe (8+ car.)', true)]);
+  WORKSPACE?.content.cleanupCharts?.forEach((cleanup) => cleanup());
+  document.documentElement.lang = LANG;
+  document.documentElement.dir = LANG === 'ar' ? 'rtl' : 'ltr';
+  const password = async () => {
+    const f = await buildForm([F.text('current', 'Mot de passe actuel', true), F.text('next', 'Nouveau mot de passe (10+ caractères, 3 types : a A 1 #)', true)]);
     f.nodes[0].querySelectorAll('input').forEach((i) => { i.type = 'password'; });
     modal('Changer mon mot de passe', f.nodes, async () => { await api('/me/password', { method: 'POST', body: f.values() }); toast('Mot de passe modifié'); });
-  } }, 'Mot de passe');
-  const out = h('button', { class: 'sec sm', onclick: async () => { await api('/auth/logout', { method: 'POST' }); location.href = '/?manual=1'; } }, t('Déconnexion'));
-  $app.replaceChildren(h('div', { class: 'shell' }, h('nav', {}, h('h2', {}, 'ERP Scolaire'), ...links),
-    h('div', { class: 'main' }, h('div', { class: 'top' }, h('span', { class: 'who' }, `${ME.name} — ${ROLE[ME.role]}`), h('div', { class: 'acts' }, lang, pwd, out)), h('div', { class: 'content' }))));
+  };
+  const language = () => {
+    LANG = LANG === 'fr' ? 'ar' : 'fr';
+    localStorage.setItem('lang', LANG);
+    shell(); route();
+  };
+  const logout = async () => {
+    try {
+      await api('/auth/logout', { method: 'POST' });
+      location.href = '/?manual=1';
+    } catch (error) { toast(error.message, true); }
+  };
+  WORKSPACE = workspace({ h, api, t, user: ME, nav: NAV, role: ROLE[ME.role], password, language, logout, refresh: route, app: $app });
+  WORKSPACE.metadata.catch(() => {});
 }
 
 function loginView(msg) {
-  const email = h('input', { type: 'email', autocomplete: 'username', value: 'admin@ecole.local' });
+  const email = h('input', { type: 'email', autocomplete: 'username' });
   const pw = h('input', { type: 'password', autocomplete: 'current-password' });
   const err = h('div', {}, msg ? h('div', { class: 'err' }, msg) : '');
   const go = async () => { try { await api('/auth/login', { method: 'POST', body: { email: email.value, password: pw.value } }); await start(); } catch (e) { err.replaceChildren(h('div', { class: 'err' }, e.message)); } };
@@ -518,9 +679,35 @@ function loginView(msg) {
 
 async function start() {
   try { ME = await api('/me' + (location.search.includes('manual=1') ? '?manual=1' : '')); } catch { ME = null; }
+  if (!ME) {
+    try { if ((await api('/setup/status')).needed) { setupView(); return; } } catch { /* serveur injoignable : écran de connexion */ }
+  }
   render();
 }
+
+/** Première utilisation : création de l'école, de l'année et du compte administrateur. */
+function setupView() {
+  const y = new Date().getFullYear();
+  const f = {
+    school_name: h('input', { placeholder: 'Nom de l\'établissement' }), city: h('input'), year_label: h('input', { value: `${y}-${y + 1}` }),
+    year_start: h('input', { type: 'date', value: `${y}-09-01` }), year_end: h('input', { type: 'date', value: `${y + 1}-06-30` }),
+    admin_name: h('input'), admin_email: h('input', { type: 'email', autocomplete: 'username' }), admin_password: h('input', { type: 'password', autocomplete: 'new-password' }),
+  };
+  const err = h('div');
+  const row = (label, k) => [h('label', {}, label), f[k]];
+  const go = async () => {
+    try {
+      await api('/setup', { method: 'POST', body: Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value])) });
+      await start();
+    } catch (e) { err.replaceChildren(h('div', { class: 'err' }, e.message)); }
+  };
+  $app.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'box', style: 'width:min(460px,94vw)' }, h('h1', {}, 'Installation'), h('p', {}, 'Bienvenue. Renseignez votre établissement et le compte administrateur.'), err,
+    ...row('Nom de l\'établissement *', 'school_name'), ...row('Ville', 'city'), ...row('Année scolaire (libellé) *', 'year_label'), ...row('Début *', 'year_start'), ...row('Fin *', 'year_end'),
+    ...row('Nom de l\'administrateur *', 'admin_name'), ...row('E-mail de connexion *', 'admin_email'), ...row('Mot de passe * (10+ caractères, 3 types : a A 1 #)', 'admin_password'),
+    h('div', { style: 'margin-top:16px' }, h('button', { style: 'width:100%', onclick: go }, 'Terminer l\'installation')))));
+}
 function render() { if (!ME) { loginView(); return; } shell(); route(); }
+window.addEventListener('keydown', (event) => { if (ME) WORKSPACE?.keyboard(event); });
 window.addEventListener('hashchange', () => { if (ME) route(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 import('/extra.js')

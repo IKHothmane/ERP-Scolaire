@@ -49,12 +49,20 @@ export function parseCookies(header = '') {
   return out;
 }
 
+const cookieFlags = () => `HttpOnly; SameSite=Strict; Path=/${process.env.ERP_HTTPS === '1' ? '; Secure' : ''}`;
 export function setSessionCookie(res, token) {
-  res.setHeader('Set-Cookie', `${COOKIE}=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`);
+  res.setHeader('Set-Cookie', `${COOKIE}=${token}; ${cookieFlags()}; Max-Age=${SESSION_TTL_MS / 1000}`);
 }
 export function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0`);
+  res.setHeader('Set-Cookie', `${COOKIE}=; ${cookieFlags()}; Max-Age=0`);
 }
+
+/** Ferme toutes les sessions d'un utilisateur sauf (éventuellement) celle dont on donne le jeton. */
+export function destroyOtherSessions(userId, keepToken) {
+  if (keepToken) db.prepare('DELETE FROM sessions WHERE user_id=? AND token_hash<>?').run(userId, sha(keepToken));
+  else db.prepare('DELETE FROM sessions WHERE user_id=?').run(userId);
+}
+export function purgeExpiredSessions() { db.prepare('DELETE FROM sessions WHERE expires_at<?').run(Date.now()); }
 
 /* ---------- Permissions ----------
    resource -> { read: roles, write: roles }.  'self' scoping for parent/eleve/enseignant is applied in routes. */

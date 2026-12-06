@@ -1,4 +1,5 @@
 import { db } from '../db.js';
+import { migrate } from '../migrations.js';
 
 db.exec(`
 -- Transport
@@ -115,3 +116,6 @@ CREATE TABLE IF NOT EXISTS bulletin_acks (
 export const MODULE_TABLES = ['bulletin_acks', 'documents', 'signatures', 'expenses', 'entry_lines', 'entries', 'journals', 'accounts', 'meetings', 'messages',
   'homework_submissions', 'homework', 'quiz_attempts', 'quiz_questions', 'quizzes', 'lessons', 'courses', 'incidents', 'gps_positions', 'transport_subs',
   'route_stops', 'routes', 'drivers', 'vehicles'];
+
+// Tables d'origine créées ci-dessus ; les évolutions passent TOUJOURS par src/migrations.js.
+export const MIGRATION_RESULT = migrate();

@@ -7,13 +7,20 @@ import { err, today, isDate, coerce, T, I, R, D, B, E, dbMsg, mountCrud, inList 
 const STAFF_T = ['admin', 'directeur', 'secretaire'];
 
 /** Appareil GPS (boîtier ou téléphone du chauffeur) : authentifié par jeton propre au véhicule, sans session. */
+const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+const lastPing = new Map(); // véhicule -> horodatage du dernier envoi accepté
+const MIN_PING_MS = Number(process.env.GPS_MIN_INTERVAL_MS) || 1000;
+
 export function registerTransportPublic(api) {
   api.post('/gps/ping', express.json({ limit: '10kb' }), (req, res) => {
     const token = String(req.headers['x-gps-token'] || '');
-    const v = token ? db.prepare('SELECT id FROM vehicles WHERE gps_token=? AND active=1').get(token) : null;
+    const v = token ? db.prepare('SELECT id FROM vehicles WHERE gps_token=? AND active=1').get(sha(token)) : null;
     if (!v) return err(res, 401, 'Jeton GPS invalide');
     const lat = Number(req.body?.lat), lng = Number(req.body?.lng), speed = req.body?.speed == null ? null : Number(req.body.speed);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return err(res, 400, 'Coordonnées invalides');
+    const now = Date.now();
+    if (now - (lastPing.get(v.id) || 0) < MIN_PING_MS) return err(res, 429, 'Envois trop rapprochés');
+    lastPing.set(v.id, now);
     db.prepare('INSERT INTO gps_positions(vehicle_id,lat,lng,speed) VALUES (?,?,?,?)').run(v.id, lat, lng, Number.isFinite(speed) ? speed : null);
     db.prepare('DELETE FROM gps_positions WHERE vehicle_id=? AND id < (SELECT MAX(id)-500 FROM gps_positions WHERE vehicle_id=?)').run(v.id, v.id);
     res.json({ ok: true });
@@ -89,7 +96,7 @@ export function registerTransport(api) {
   api.post('/vehicles/:id/gps-token', (req, res) => {
     if (!can(req.user, 'vehicles', 'write')) return err(res, 403, 'Accès refusé');
     const token = crypto.randomBytes(24).toString('base64url');
-    const r = db.prepare('UPDATE vehicles SET gps_token=? WHERE id=?').run(token, Number(req.params.id));
+    const r = db.prepare('UPDATE vehicles SET gps_token=? WHERE id=?').run(sha(token), Number(req.params.id)); // seul le haché est conservé : le jeton n'est montré qu'une fois
     if (!r.changes) return err(res, 404, 'Introuvable');
     audit(req.user, 'gps-token', 'vehicles', Number(req.params.id));
     res.json({ token, endpoint: '/api/gps/ping', header: 'x-gps-token', body: '{"lat":33.57,"lng":-7.58,"speed":32}' });

@@ -157,8 +157,9 @@ export function registerDocuments(api) {
   api.get('/pdf/recu/:paymentId', (req, res) => {
     if (!can(req.user, 'payments', 'read')) return err(res, 403, 'Accès refusé');
     const p = db.prepare(`SELECT p.*, i.number, i.label, i.student_id, i.amount - i.discount AS due, s.first_name, s.last_name, c.name AS class_name,
-      (SELECT COALESCE(SUM(x.amount),0) FROM payments x WHERE x.invoice_id=i.id) AS paid_total FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN students s ON s.id=i.student_id LEFT JOIN classes c ON c.id=s.class_id WHERE p.id=?`).get(Number(req.params.paymentId));
+      (SELECT COALESCE(SUM(x.amount),0) FROM valid_payments x WHERE x.invoice_id=i.id) AS paid_total FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN students s ON s.id=i.student_id LEFT JOIN classes c ON c.id=s.class_id WHERE p.id=?`).get(Number(req.params.paymentId));
     if (!p || !studentAllowed(req.user, p.student_id)) return err(res, 404, 'Paiement introuvable');
+    if (p.voided_at) return err(res, 400, 'Paiement annulé : aucun reçu ne peut être émis');
     const d = registerDocument('recu', p.student_id, { id: p.id, amount: p.amount, on: p.paid_on, inv: p.number }, `Reçu ${p.number}`, req.user.id);
     stream(res, `recu-${p.number}-${p.id}.pdf`, (doc) => {
       header(doc, school(), `REÇU DE PAIEMENT N° ${p.id}`);

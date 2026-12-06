@@ -1,10 +1,16 @@
-import { db } from './db.js';
+import { db, tx } from './db.js';
 import { can, audit } from './auth.js';
 
 export const err = (res, code, msg) => res.status(code).json({ error: msg });
 export const today = () => new Date().toISOString().slice(0, 10);
 export const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
 export const inList = (ids) => ids.map(() => '?').join(',') || 'NULL';
+export const round2 = (x) => {
+  const n = Number(x);
+  if (!Number.isFinite(n)) return n;
+  const s = String(n);
+  return s.includes('e') ? Math.round(n * 100) / 100 : Number(Math.round(Number(s + 'e2')) + 'e-2');
+};
 export const T = (req = false, max = 200) => ({ t: 't', req, max });
 export const I = (req = false) => ({ t: 'i', req });
 export const R = (req = false) => ({ t: 'r', req });
@@ -42,7 +48,6 @@ export function pick(def, body, partial) {
   return out;
 }
 
-
 export function dbMsg(e) {
   const m = String(e.message || e);
   if (m.includes('UNIQUE')) return 'Valeur déjà utilisée (doublon)';
@@ -51,7 +56,24 @@ export function dbMsg(e) {
   return m;
 }
 
+/** Erreur métier portant un code HTTP (409 conflit, 403 interdit, ...). */
+export class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
+export const sendErr = (res, e) => err(res, e.status || 400, e.status ? e.message : dbMsg(e));
 
+/** Pagination commune : limit (défaut 1000, plafond `max`), offset. Le total réel est annoncé dans l'en-tête X-Total-Count. */
+export function pageParams(req, max = 5000, def = 1000) {
+  const limit = Math.min(Math.max(Math.floor(Number(req.query.limit)) || def, 1), max);
+  const offset = Math.max(Math.floor(Number(req.query.offset)) || 0, 0);
+  return { limit, offset };
+}
+
+/**
+ * CRUD générique. Crochets facultatifs de la définition :
+ *  scope(user) -> {where, params} ; afterList(rows, user) ; beforeInsert(data, req) ; afterInsert(id, data, req) ;
+ *  beforeUpdate(data, existing, req) ; beforeDelete(row, req).
+ * Les crochets s'exécutent dans la transaction et peuvent lever HttpError(409, ...).
+ * Modifications et suppressions sont journalisées avec leur contenu.
+ */
 export function mountCrud(router, name, def) {
   router.get(`/${name}`, (req, res) => {
     if (!can(req.user, name, 'read')) return err(res, 403, 'Accès refusé');
@@ -66,8 +88,11 @@ export function mountCrud(router, name, def) {
       where.push('(' + def.search.map((c) => `${c} LIKE ?`).join(' OR ') + ')');
       def.search.forEach(() => params.push(`%${String(req.query.q).slice(0, 60)}%`));
     }
-    const limit = Math.min(Number(req.query.limit) || 1000, 1000);
-    const rows = db.prepare(`SELECT * FROM ${def.table}${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY ${def.order} LIMIT ${limit}`).all(...params);
+    const { limit, offset } = pageParams(req);
+    const w = where.length ? ' WHERE ' + where.join(' AND ') : '';
+    const total = db.prepare(`SELECT COUNT(*) c FROM ${def.table}${w}`).get(...params).c;
+    const rows = db.prepare(`SELECT * FROM ${def.table}${w} ORDER BY ${def.order} LIMIT ${limit} OFFSET ${offset}`).all(...params);
+    res.set('X-Total-Count', String(total));
     if (def.afterList) return res.json(def.afterList(rows, req.user));
     res.json(rows);
   });
@@ -83,34 +108,48 @@ export function mountCrud(router, name, def) {
       if (!can(req.user, name, 'write')) return err(res, 403, 'Accès refusé');
       try {
         const data = pick(def, req.body || {}, false);
-        if (def.beforeInsert) def.beforeInsert(data);
-        const cols = Object.keys(data);
-        const r = db.prepare(`INSERT INTO ${def.table}(${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => data[c]));
-        audit(req.user, 'create', name, Number(r.lastInsertRowid));
-        res.status(201).json({ id: Number(r.lastInsertRowid) });
-      } catch (e) { err(res, 400, dbMsg(e)); }
+        let id;
+        tx(() => {
+          if (def.beforeInsert) def.beforeInsert(data, req);
+          const cols = Object.keys(data);
+          const r = db.prepare(`INSERT INTO ${def.table}(${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`).run(...cols.map((c) => data[c]));
+          id = Number(r.lastInsertRowid);
+          if (def.afterInsert) def.afterInsert(id, data, req);
+        });
+        audit(req.user, 'create', name, id);
+        res.status(201).json({ id });
+      } catch (e) { sendErr(res, e); }
     });
     router.put(`/${name}/:id`, (req, res) => {
       if (!can(req.user, name, 'write')) return err(res, 403, 'Accès refusé');
       try {
+        const id = Number(req.params.id);
         const data = pick(def, req.body || {}, true);
-        const cols = Object.keys(data);
-        if (!cols.length) return err(res, 400, 'Rien à modifier');
-        const r = db.prepare(`UPDATE ${def.table} SET ${cols.map((c) => `${c}=?`).join(',')} WHERE id=?`).run(...cols.map((c) => data[c]), Number(req.params.id));
-        if (!r.changes) return err(res, 404, 'Introuvable');
-        audit(req.user, 'update', name, Number(req.params.id));
+        if (!Object.keys(data).length) return err(res, 400, 'Rien à modifier');
+        const existing = db.prepare(`SELECT * FROM ${def.table} WHERE id=?`).get(id);
+        if (!existing) return err(res, 404, 'Introuvable');
+        tx(() => {
+          if (def.beforeUpdate) def.beforeUpdate(data, existing, req);
+          const cols = Object.keys(data);
+          db.prepare(`UPDATE ${def.table} SET ${cols.map((c) => `${c}=?`).join(',')} WHERE id=?`).run(...cols.map((c) => data[c]), id);
+        });
+        audit(req.user, 'update', name, id, { set: data });
         res.json({ ok: true });
-      } catch (e) { err(res, 400, dbMsg(e)); }
+      } catch (e) { sendErr(res, e); }
     });
     router.delete(`/${name}/:id`, (req, res) => {
       if (!can(req.user, name, 'write')) return err(res, 403, 'Accès refusé');
       try {
-        const r = db.prepare(`DELETE FROM ${def.table} WHERE id=?`).run(Number(req.params.id));
-        if (!r.changes) return err(res, 404, 'Introuvable');
-        audit(req.user, 'delete', name, Number(req.params.id));
+        const id = Number(req.params.id);
+        const row = db.prepare(`SELECT * FROM ${def.table} WHERE id=?`).get(id);
+        if (!row) return err(res, 404, 'Introuvable');
+        tx(() => {
+          if (def.beforeDelete) def.beforeDelete(row, req);
+          db.prepare(`DELETE FROM ${def.table} WHERE id=?`).run(id);
+        });
+        audit(req.user, 'delete', name, id, { deleted: row });
         res.json({ ok: true });
-      } catch (e) { err(res, 400, dbMsg(e)); }
+      } catch (e) { sendErr(res, e); }
     });
   }
 }
-

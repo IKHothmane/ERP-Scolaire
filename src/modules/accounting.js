@@ -1,6 +1,7 @@
 import { db, tx } from '../db.js';
 import { can, audit } from '../auth.js';
-import { err, today, isDate, coerce, T, R, D, E, I, dbMsg, mountCrud } from '../core.js';
+import { err, today, isDate, coerce, T, R, D, E, I, dbMsg, mountCrud, HttpError, sendErr, pageParams, round2 } from '../core.js';
+import { getSetting, setSetting } from '../settings.js';
 
 /* Plan comptable SIMPLIFIÉ inspiré du CGNC marocain.
    À faire valider par un expert-comptable avant tout usage réel (les sous-comptes 7124x sont internes). */
@@ -30,7 +31,13 @@ ensureChart();
 const acc = (code) => db.prepare('SELECT id FROM accounts WHERE code=?').get(String(code)).id;
 const jr = (code) => db.prepare('SELECT id FROM journals WHERE code=?').get(code).id;
 
-function addEntry({ journal, date, label, ref, source_type, source_id, lines, user }) {
+/** Date jusqu'à laquelle la comptabilité est verrouillée (clôture de période), ou null. */
+export const accountingLock = () => getSetting('accounting_lock', null);
+
+function addEntry({ journal, date, label, ref, source_type, source_id, lines, user, ignoreLock = false }) {
+  const lock = accountingLock();
+  if (lock && !ignoreLock && date <= lock) throw new HttpError(400, `Période comptable verrouillée jusqu'au ${lock} : aucune écriture n'est possible à cette date`);
+  lines = lines.map((l) => ({ ...l, debit: l.debit ? round2(l.debit) : 0, credit: l.credit ? round2(l.credit) : 0 }));
   const dr = lines.reduce((s, l) => s + (l.debit || 0), 0), cr = lines.reduce((s, l) => s + (l.credit || 0), 0);
   if (Math.abs(dr - cr) > 0.005) throw new Error('Écriture déséquilibrée');
   if (!lines.length) throw new Error('Écriture vide');
@@ -42,26 +49,44 @@ function addEntry({ journal, date, label, ref, source_type, source_id, lines, us
 }
 
 /** Facture -> débit Clients, crédit Produits. */
-export function postInvoice(inv) {
-  const net = Math.round((inv.amount - (inv.discount || 0)) * 100) / 100;
+export function postInvoice(inv, opts = {}) {
+  const net = round2(inv.amount - (inv.discount || 0));
   if (net <= 0) return;
   addEntry({ journal: 'VT', date: inv.issue_date, label: `Facture ${inv.number} - ${inv.label}`, ref: inv.number, source_type: 'invoice', source_id: inv.id,
-    lines: [{ code: 3421, debit: net }, { code: REVENUE[inv.kind] || 71249, credit: net }] });
+    lines: [{ code: 3421, debit: net }, { code: REVENUE[inv.kind] || 71249, credit: net }], ...opts });
 }
 /** Paiement -> débit Caisse/Banque, crédit Clients. */
-export function postPayment(p, invNumber) {
+export function postPayment(p, invNumber, opts = {}) {
   addEntry({ journal: p.method === 'especes' ? 'CA' : 'BQ', date: p.paid_on, label: `Règlement ${invNumber || ''}`.trim(), ref: p.reference || invNumber, source_type: 'payment', source_id: p.id,
-    lines: [{ code: p.method === 'especes' ? 5161 : 5141, debit: p.amount }, { code: 3421, credit: p.amount }] });
+    lines: [{ code: p.method === 'especes' ? 5161 : 5141, debit: p.amount }, { code: 3421, credit: p.amount }], ...opts });
 }
+/** Ancienne suppression d'écriture (conservée pour compatibilité, plus utilisée : on passe par la contre-passation). */
 export function unpostInvoice(id) { db.prepare("DELETE FROM entries WHERE source_type='invoice' AND source_id=?").run(id); }
+
+/** Contre-passation d'une facture annulée : écriture inverse datée d'aujourd'hui ; l'écriture d'origine reste dans les livres. */
+export function reverseInvoice(inv) {
+  const net = round2(inv.amount - (inv.discount || 0));
+  const original = db.prepare("SELECT 1 FROM entries WHERE source_type='invoice' AND source_id=?").get(inv.id);
+  if (net <= 0 || !original) return;
+  addEntry({ journal: 'VT', date: today(), label: `Annulation facture ${inv.number}`, ref: inv.number, source_type: 'invoice_cancel', source_id: inv.id,
+    lines: [{ code: REVENUE[inv.kind] || 71249, debit: net }, { code: 3421, credit: net }] });
+}
+/** Contre-passation d'un paiement annulé. */
+export function reversePayment(p) {
+  const original = db.prepare("SELECT 1 FROM entries WHERE source_type='payment' AND source_id=?").get(p.id);
+  if (!original) return;
+  const inv = db.prepare('SELECT number FROM invoices WHERE id=?').get(p.invoice_id);
+  addEntry({ journal: p.method === 'especes' ? 'CA' : 'BQ', date: today(), label: `Annulation règlement ${inv?.number || ''}`.trim(), ref: p.reference || inv?.number, source_type: 'payment_void', source_id: p.id,
+    lines: [{ code: 3421, debit: p.amount }, { code: p.method === 'especes' ? 5161 : 5141, credit: p.amount }] });
+}
 
 /** Rattrape les factures / paiements sans écriture (idempotent). */
 export function backfillAccounting() {
   tx(() => {
     const invs = db.prepare(`SELECT i.* FROM invoices i WHERE i.cancelled=0 AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.source_type='invoice' AND e.source_id=i.id)`).all();
-    for (const i of invs) postInvoice(i);
-    const pays = db.prepare(`SELECT p.*, i.number FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.source_type='payment' AND e.source_id=p.id)`).all();
-    for (const p of pays) postPayment(p, p.number);
+    for (const i of invs) postInvoice(i, { ignoreLock: true });
+    const pays = db.prepare(`SELECT p.*, i.number FROM payments p JOIN invoices i ON i.id=p.invoice_id WHERE p.voided_at IS NULL AND NOT EXISTS (SELECT 1 FROM entries e WHERE e.source_type='payment' AND e.source_id=p.id)`).all();
+    for (const p of pays) postPayment(p, p.number, { ignoreLock: true });
   });
 }
 
@@ -83,6 +108,17 @@ export function registerAccounting(api) {
 
   mountCrud(api, 'accounts', { table: 'accounts', order: 'code', search: ['code', 'name'], f: { code: T(true, 12), name: T(true), class: I(true), active: { t: 'b' } } });
 
+  api.get('/accounting/lock', (req, res) => { if (guard(req, res)) res.json({ date: accountingLock() }); });
+  api.put('/accounting/lock', (req, res) => {
+    if (!can(req.user, 'entries', 'write')) return err(res, 403, 'Accès refusé');
+    const d = req.body?.date;
+    if (d != null && !isDate(d)) return err(res, 400, 'Date invalide');
+    const prev = accountingLock();
+    if (d && prev && d < prev && !['admin', 'directeur'].includes(req.user.role)) return err(res, 403, 'Seule la direction peut rouvrir une période');
+    setSetting('accounting_lock', d || null);
+    audit(req.user, 'accounting-lock', 'entries', null, { from: prev, to: d || null });
+    res.json({ ok: true, date: d || null });
+  });
   api.get('/accounting/journals', (req, res) => { if (guard(req, res)) res.json(db.prepare('SELECT * FROM journals ORDER BY code').all()); });
 
   api.get('/accounting/entries', (req, res) => {
@@ -91,8 +127,11 @@ export function registerAccounting(api) {
     if (req.query.journal) { where.push('j.code=?'); params.push(String(req.query.journal)); }
     if (isDate(req.query.from)) { where.push('e.date>=?'); params.push(req.query.from); }
     if (isDate(req.query.to)) { where.push('e.date<=?'); params.push(req.query.to); }
+    const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
+    const { limit, offset } = pageParams(req, 5000, 500);
+    res.set('X-Total-Count', String(db.prepare(`SELECT COUNT(*) c FROM entries e JOIN journals j ON j.id=e.journal_id ${w}`).get(...params).c));
     const rows = db.prepare(`SELECT e.*, j.code AS journal, (SELECT SUM(debit) FROM entry_lines WHERE entry_id=e.id) AS total
-      FROM entries e JOIN journals j ON j.id=e.journal_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY e.date DESC, e.id DESC LIMIT 500`).all(...params);
+      FROM entries e JOIN journals j ON j.id=e.journal_id ${w} ORDER BY e.date DESC, e.id DESC LIMIT ${limit} OFFSET ${offset}`).all(...params);
     res.json(rows);
   });
   api.get('/accounting/entries/:id', (req, res) => {
@@ -107,6 +146,7 @@ export function registerAccounting(api) {
     try {
       const b = req.body || {};
       const lines = (Array.isArray(b.lines) ? b.lines : []).map((l) => ({ account_id: Number(l.account_id), debit: Number(l.debit) || 0, credit: Number(l.credit) || 0, label: l.label ? String(l.label).slice(0, 120) : null }));
+      lines.forEach((l) => { l.debit = round2(l.debit); l.credit = round2(l.credit); });
       if (lines.length < 2 || lines.some((l) => !l.account_id || (l.debit > 0) === (l.credit > 0))) throw new Error('Chaque ligne doit avoir un compte et un montant au débit OU au crédit');
       const id = tx(() => addEntry({ journal: coerce(E(JOURNALS.map((j) => j[0]), true), b.journal || 'OD', 'journal'), date: coerce(D(true), b.date || today(), 'date'),
         label: coerce(T(true), b.label, 'label'), ref: b.ref ? String(b.ref).slice(0, 40) : null, lines, user: req.user.id }));
@@ -119,8 +159,12 @@ export function registerAccounting(api) {
     const e = db.prepare('SELECT source_type FROM entries WHERE id=?').get(Number(req.params.id));
     if (!e) return err(res, 404, 'Introuvable');
     if (e.source_type) return err(res, 400, 'Écriture automatique : annulez la facture ou le paiement d\'origine');
+    const full = db.prepare('SELECT * FROM entries WHERE id=?').get(Number(req.params.id));
+    const lock = accountingLock();
+    if (lock && full.date <= lock) return err(res, 400, `Période comptable verrouillée jusqu'au ${lock}`);
+    const lines = db.prepare('SELECT account_id, debit, credit, label FROM entry_lines WHERE entry_id=?').all(full.id);
     db.prepare('DELETE FROM entries WHERE id=?').run(Number(req.params.id));
-    audit(req.user, 'delete', 'entries', Number(req.params.id));
+    audit(req.user, 'delete', 'entries', Number(req.params.id), { deleted: full, lines });
     res.json({ ok: true });
   });
 
@@ -156,13 +200,16 @@ export function registerAccounting(api) {
   /* dépenses : crée l'écriture (charge au débit, caisse/banque au crédit) */
   api.get('/expenses', (req, res) => {
     if (!guard(req, res)) return;
-    res.json(db.prepare('SELECT x.*, a.code, a.name AS account FROM expenses x JOIN accounts a ON a.id=x.account_id ORDER BY x.date DESC, x.id DESC LIMIT 500').all());
+    const { limit, offset } = pageParams(req, 5000, 500);
+    const w = req.query.voided === '1' ? '' : 'WHERE x.voided_at IS NULL';
+    res.set('X-Total-Count', String(db.prepare(`SELECT COUNT(*) c FROM expenses x ${w}`).get().c));
+    res.json(db.prepare(`SELECT x.*, a.code, a.name AS account FROM expenses x JOIN accounts a ON a.id=x.account_id ${w} ORDER BY x.date DESC, x.id DESC LIMIT ${limit} OFFSET ${offset}`).all());
   });
   api.post('/expenses', (req, res) => {
     if (!can(req.user, 'expenses', 'write')) return err(res, 403, 'Accès refusé');
     try {
       const b = req.body || {};
-      const amount = coerce(R(true), b.amount, 'amount');
+      const amount = round2(coerce(R(true), b.amount, 'amount'));
       if (amount <= 0) throw new Error('Montant invalide');
       const account = db.prepare('SELECT * FROM accounts WHERE id=?').get(coerce(I(true), b.account_id, 'account_id'));
       if (!account || account.class !== 6) throw new Error('Choisir un compte de charges (classe 6)');
@@ -175,8 +222,19 @@ export function registerAccounting(api) {
   });
   api.delete('/expenses/:id', (req, res) => {
     if (!can(req.user, 'expenses', 'write')) return err(res, 403, 'Accès refusé');
-    tx(() => { db.prepare("DELETE FROM entries WHERE source_type='expense' AND source_id=?").run(Number(req.params.id)); db.prepare('DELETE FROM expenses WHERE id=?').run(Number(req.params.id)); });
-    res.json({ ok: true });
+    // annulation par écriture inverse : la dépense et son écriture d'origine restent consultables
+    try {
+      const x = db.prepare('SELECT * FROM expenses WHERE id=?').get(Number(req.params.id));
+      if (!x) return err(res, 404, 'Introuvable');
+      if (x.voided_at) return err(res, 400, 'Dépense déjà annulée');
+      tx(() => {
+        addEntry({ journal: 'AC', date: today(), label: `Annulation : ${x.label}`, ref: x.ref, source_type: 'expense_void', source_id: x.id, user: req.user.id,
+          lines: [{ code: x.method === 'especes' ? 5161 : 5141, debit: x.amount }, { account_id: x.account_id, credit: x.amount }] });
+        db.prepare("UPDATE expenses SET voided_at=datetime('now') WHERE id=?").run(x.id);
+      });
+      audit(req.user, 'delete', 'expenses', x.id, { voided: x });
+      res.json({ ok: true });
+    } catch (e) { sendErr(res, e); }
   });
 }
 export { ACC };

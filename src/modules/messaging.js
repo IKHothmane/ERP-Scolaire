@@ -127,7 +127,7 @@ export function registerMessaging(api) {
     if (!guard(req, res)) return;
     const channel = req.body?.channel === 'sms' ? 'sms' : 'whatsapp';
     const rows = db.prepare(`SELECT p.*, s.id AS sid, s.first_name AS sfn, s.last_name AS sln,
-      SUM(i.amount - i.discount - COALESCE((SELECT SUM(x.amount) FROM payments x WHERE x.invoice_id=i.id),0)) AS due
+      SUM(i.amount - i.discount - COALESCE((SELECT SUM(x.amount) FROM valid_payments x WHERE x.invoice_id=i.id),0)) AS due
       FROM invoices i JOIN students s ON s.id=i.student_id JOIN student_parents sp ON sp.student_id=s.id JOIN parents p ON p.id=sp.parent_id
       WHERE i.cancelled=0 AND i.due_date < ? GROUP BY p.id, s.id HAVING due > 0.005 LIMIT 300`).all(today());
     const out = { queued: 0, sent: 0, failed: 0 };

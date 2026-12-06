@@ -1,30 +1,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import os from 'node:os';
-import path from 'node:path';
-import fs from 'node:fs';
+import { startServer, login as loginTo, anon } from './helpers.js';
 
 const PORT = 4111;
-const BASE = `http://127.0.0.1:${PORT}/api`;
-const PW = 'Demo@2026!';
-let srv, dir;
-
-before(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-test-'));
-  srv = spawn(process.execPath, ['src/server.js'], { env: { ...process.env, PORT: String(PORT), ERP_DATA_DIR: dir, ERP_DB: path.join(dir, 't.sqlite'), DEV_AUTOLOGIN: '' }, stdio: 'ignore' });
-  for (let i = 0; i < 80; i++) { try { await fetch(BASE + '/me'); return; } catch { await new Promise((r) => setTimeout(r, 250)); } }
-  throw new Error('server did not start');
-});
-after(() => { srv?.kill(); });
-
-async function login(email) {
-  const r = await fetch(BASE + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: PW }) });
-  assert.equal(r.status, 200, `login ${email}`);
-  const cookie = r.headers.get('set-cookie').split(';')[0];
-  const call = async (p, o = {}) => { const res = await fetch(BASE + p, { method: o.method || 'GET', headers: { cookie, ...(o.body ? { 'Content-Type': 'application/json' } : {}) }, body: o.body ? JSON.stringify(o.body) : undefined }); return { status: res.status, json: await res.json().catch(() => null) }; };
-  return call;
-}
+let S, BASE;
+before(async () => { S = await startServer({ port: PORT }); BASE = S.base; });
+after(async () => { await S?.stop(); });
+const login = (email) => loginTo(BASE, email);
 
 test('login: mauvais mot de passe refusé, API protégée sans session', async () => {
   const bad = await fetch(BASE + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'admin@ecole.local', password: 'x' }) });

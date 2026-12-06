@@ -1,0 +1,189 @@
+@font-face{font-family:Inter;src:url('/vendor/inter-latin-wght-normal.woff2') format('woff2');font-weight:100 900;font-display:swap}
+@font-face{font-family:"IBM Plex Sans Arabic";src:url('/vendor/ibm-plex-sans-arabic-arabic-400-normal.woff2') format('woff2');font-weight:400;font-display:swap}
+@font-face{font-family:"IBM Plex Sans Arabic";src:url('/vendor/ibm-plex-sans-arabic-arabic-500-normal.woff2') format('woff2');font-weight:500;font-display:swap}
+@font-face{font-family:"IBM Plex Sans Arabic";src:url('/vendor/ibm-plex-sans-arabic-arabic-600-normal.woff2') format('woff2');font-weight:600;font-display:swap}
+@font-face{font-family:"IBM Plex Sans Arabic";src:url('/vendor/ibm-plex-sans-arabic-arabic-700-normal.woff2') format('woff2');font-weight:700;font-display:swap}
+:root{--bg:#F8F9FB;--card:#fff;--brand:#183E65;--brand2:#112F4F;--ink:#17212E;--mut:#667085;--line:#E0E4E9;--radius:6px;--selected:#EAF0F6;--sidebar:236px;--top-height:62px}
+body{font:14px/1.45 Inter,system-ui,sans-serif}
+[dir=rtl] body{font-family:"IBM Plex Sans Arabic",Inter,system-ui,sans-serif}
+button,.btn,input,select,textarea,.card,.kpi,table,.tw,.modal .m,.err,.ok-msg,.pill,.tt div,.login .box{border-radius:var(--radius)}
+input,select,textarea{padding:7px 10px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--brand);outline-offset:1px}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+button.sec{background:#fff;color:var(--brand);border:1px solid var(--line)}
+button.sec:hover,.ui-button:hover,.icon-button:hover{background:var(--selected);color:var(--brand)}
+.login{background:var(--bg)}
+.login .box{box-shadow:none;border:1px solid var(--line)}
+.erp-shell,.erp-shell[dir=rtl],[dir=rtl] .erp-shell{grid-template-columns:var(--sidebar) minmax(0,1fr)}
+.erp-shell.compact{--sidebar:64px}
+.erp-nav{display:flex;flex-direction:column;background:#fff;color:var(--ink);border-inline-end:1px solid var(--line);padding:0;overflow:hidden;height:100dvh;z-index:5}
+.erp-brand{display:flex;align-items:center;gap:10px;min-height:var(--top-height);padding:0 13px;border-bottom:1px solid var(--line)}
+.brand-icon{display:grid;place-items:center;flex:0 0 36px;height:36px;border:1px solid var(--line);border-radius:var(--radius);color:var(--brand)}
+.brand-copy,.account-name{min-width:0;display:grid;gap:2px}
+.brand-copy strong,.account-name b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.brand-copy small,.account-name small{color:var(--mut);font-size:11px}
+.erp-nav-body{flex:1;min-height:0;overflow:auto;padding:10px 9px;scrollbar-width:thin}
+.erp-nav a,.search-results a{display:flex;align-items:center;gap:9px;color:var(--ink);text-decoration:none;padding:6px 9px;border-radius:var(--radius);margin:1px 0;min-height:33px;font-size:12.5px}
+.erp-nav a svg,.search-results svg{color:var(--mut);flex:none}
+.erp-nav a:hover,.search-results a:hover{background:var(--bg)}
+.erp-nav a.on{color:var(--brand);background:var(--selected);font-weight:650}
+.erp-nav a.on svg{color:inherit}
+.erp-nav details{margin-top:12px}
+.erp-nav summary{display:flex;align-items:center;justify-content:space-between;color:var(--mut);font-size:11px;font-weight:650;padding:5px 8px}
+.erp-nav summary svg{width:14px;height:14px}
+.erp-nav details:not([open]) summary svg{transform:rotate(-90deg)}
+[dir=rtl] .breadcrumb svg{transform:scaleX(-1)}
+summary{cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+.nav-footer{display:flex;gap:9px;align-items:center;min-height:43px;padding:0 14px;border-top:1px solid var(--line);color:var(--mut);font-size:12px}
+.compact .erp-nav a{justify-content:center;padding-inline:0}
+.compact .erp-nav a span,.compact .erp-nav summary span,.compact .brand-copy,.compact .nav-footer span{display:none}
+.compact .erp-nav summary{justify-content:center}
+.erp-top{position:sticky;top:0;z-index:4;min-height:var(--top-height);padding:8px 24px;background:#fff}
+.toolbar-context,.breadcrumb,.erp-toolbar,.dashboard-actions,.filter-caption,.ui-button,.ui-link,.task-line{display:flex;align-items:center;gap:8px}
+.toolbar-context,.breadcrumb,.erp-toolbar{min-width:0}
+.breadcrumb{font-size:12px;white-space:nowrap}
+.breadcrumb a{color:var(--mut);text-decoration:none}
+.breadcrumb svg,.ui-link svg{width:14px;height:14px;flex:none}
+.breadcrumb .current-crumb{font-weight:650;overflow:hidden;text-overflow:ellipsis}
+.icon-button,.erp-search,.ui-button,.erp-year{background:#fff;color:var(--ink);border:1px solid var(--line);min-height:34px}
+.icon-button{display:grid;place-items:center;width:34px;padding:0;flex:none}
+.favorite-button{border-color:transparent;color:var(--mut)}
+.favorite-button[aria-pressed=true]{color:var(--brand)}
+.favorite-button[aria-pressed=true] svg{fill:var(--brand)}
+.erp-search{display:flex;align-items:center;gap:9px;border-radius:6px;min-width:184px;padding:0 9px;font-size:12px;color:var(--mut);font-weight:500}
+.erp-search:hover{color:var(--brand);background:var(--bg)}
+.erp-search kbd{margin-inline-start:auto;border:1px solid var(--line);padding:1px 4px;border-radius:4px;font:10px/1.4 Inter,sans-serif}
+.erp-year{width:auto;max-width:145px;font-size:12px;font-weight:600}
+.erp-account,.export-menu{position:relative}
+.erp-account summary{display:flex;align-items:center;gap:8px;padding:2px 0 2px 5px}
+.erp-account summary>svg{width:14px;color:var(--mut);flex:none}
+.account-initials{display:grid;place-items:center;width:32px;height:32px;border:1px solid var(--line);border-radius:6px;color:var(--brand);font-weight:650;font-size:11px;flex:none}
+.account-menu{position:absolute;inset-inline-end:0;top:calc(100% + 6px);background:#fff;border:1px solid var(--line);border-radius:6px;box-shadow:0 3px 8px #17212e14;min-width:164px;padding:4px;z-index:3}
+.account-menu button{display:flex;align-items:center;gap:8px;padding:8px;width:100%;text-align:start;white-space:nowrap;background:#fff;color:var(--ink);font-size:12px}
+.account-menu button:hover{background:var(--selected)}
+.content{padding:23px 24px 42px;min-width:0}
+.drawer-scrim{display:none}
+.erp-dialog{width:min(500px,calc(100% - 24px));max-height:80dvh;min-width:0;border:1px solid var(--line);border-radius:6px;padding:0;color:var(--ink);background:#fff}
+.erp-dialog::backdrop{background:#17212e66}
+.erp-dialog header{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.erp-dialog h2{font-size:15px;margin:0}
+.dialog-body{padding:14px 16px}
+.search-results{max-height:48dvh;overflow:auto;margin-top:8px}
+.search-results h3{font-size:11px;color:var(--mut);margin:8px 9px 4px}
+.widget-choices{display:grid;gap:4px}
+.widget-choices label{display:flex;align-items:center;min-height:30px;gap:8px;margin:0;color:var(--ink)}
+.widget-choices input{width:auto;accent-color:var(--brand)}
+.dashboard-title{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px}
+.dashboard-title h1{margin:0;font-size:26px;line-height:1.25;letter-spacing:-.035em;font-weight:700}
+.dashboard-title p{color:var(--mut);margin:4px 0 0;font-size:12px}
+.ui-button{padding:0 10px;font-size:12px;font-weight:600;border-radius:6px;white-space:nowrap}
+.ui-button svg{width:18px;flex:none;color:var(--brand)}
+.ui-button svg:last-child:not(:first-child){width:13px}
+.dashboard-filter{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:8px 10px;background:#fff;border:1px solid var(--line);border-radius:6px;margin-bottom:12px}
+.filter-caption{font-size:12px;font-weight:650;padding-inline-end:10px;border-inline-end:1px solid var(--line)}
+.filter-caption svg{color:var(--mut)}
+.dashboard-filter label{display:flex;align-items:center;gap:6px;margin:0;min-width:0;font-size:11px}
+.dashboard-filter select{min-height:30px;width:auto;max-width:100%;font-size:12px;padding:4px 6px}
+.dashboard-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(132px,1fr));gap:10px;margin-bottom:12px}
+.metric{min-width:0;background:#fff;border:1px solid var(--line);border-radius:6px;padding:11px 13px;color:var(--ink);text-decoration:none}
+a.metric:hover{border-color:var(--brand)}
+.metric-label{display:flex;align-items:center;gap:7px;color:var(--mut);font-size:12px}
+.metric-label svg{color:var(--brand);flex:none}
+.metric strong{display:block;font-size:25px;font-weight:670;line-height:1.2;letter-spacing:-.04em;margin-top:8px;font-variant-numeric:tabular-nums}
+.dashboard-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
+.dash-panel{background:#fff;border:1px solid var(--line);border-radius:6px;min-width:0}
+.dash-panel[hidden]{display:none}
+.panel-wide{grid-column:span 2}
+.panel-header{display:flex;justify-content:space-between;align-items:flex-start;gap:9px;padding:12px 13px 10px;border-bottom:1px solid var(--line)}
+.panel-header h2{font-size:14px;margin:0;font-weight:670}
+.panel-header p{color:var(--mut);margin:3px 0 0;font-size:11px}
+.panel-body{padding:10px 13px;overflow-wrap:anywhere}
+.panel-note,.empty-state{margin:0;color:var(--mut);font-size:12px}
+.panel-note{margin-top:8px}
+.ui-link{color:var(--brand);font-size:12px;font-weight:620;text-decoration:none;width:fit-content}
+.ui-link:hover{text-decoration:underline}
+.quick-links{display:flex;flex-wrap:wrap;gap:6px}
+.quick-links .ui-link{border:1px solid var(--line);padding:5px 7px;border-radius:6px}
+.quick-links .ui-link:hover{background:var(--selected)}
+.data-rows{margin:0}
+.data-rows>div{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
+.data-rows>div:last-child{border-bottom:0}
+.data-rows dt{color:var(--mut)}
+.data-rows dd{margin:0;text-align:end;font-weight:650;font-variant-numeric:tabular-nums}
+.text-alert{color:var(--bad)}
+.rate-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px;color:var(--mut);font-size:12px}
+.rate-head strong{font-size:23px;color:var(--ink);font-variant-numeric:tabular-nums}
+meter{width:100%;height:8px;border:0;background:var(--selected);border-radius:4px}
+meter::-webkit-meter-bar{background:var(--selected);border:0;border-radius:4px;height:8px}
+meter::-webkit-meter-optimum-value{background:var(--brand);border-radius:4px}
+meter::-moz-meter-bar{background:var(--brand);border-radius:4px}
+.chart-frame{height:170px;position:relative;direction:ltr;overflow:hidden}
+.chart-frame canvas{max-width:100%}
+.chart-values{font-size:11px;margin-top:8px;color:var(--mut)}
+.chart-values summary{text-decoration:underline;width:fit-content}
+.cycle-totals{display:flex;flex-wrap:wrap;gap:8px 15px;padding-bottom:8px;margin-bottom:8px;border-bottom:1px solid var(--line)}
+.cycle-totals div{display:flex;gap:5px;font-size:11px}
+.cycle-totals span{color:var(--mut)}
+.enrollment-bars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 16px}
+.enrollment-row{display:grid;grid-template-columns:minmax(0,145px) 1fr 25px;gap:6px;align-items:center;font-size:11px}
+.enrollment-row b{text-align:end}
+.dash-alert{display:flex;align-items:center;gap:8px;border:1px solid #D6AA68;border-inline-start:3px solid #9A6700;border-radius:6px;background:#fff;color:#795000;padding:8px 10px;margin:0 0 12px;font-size:12px}
+.dash-alert svg{flex:none}
+.dash-alert span{flex:1}
+.agenda,.class-list{list-style:none;padding:0;margin:0}
+.agenda li,.task-line,.class-list li,.feed article{padding:7px 0;border-bottom:1px solid var(--line);font-size:12px}
+.agenda li{display:grid;grid-template-columns:minmax(88px,auto) 1fr auto;gap:6px}
+.agenda li:last-child,.class-list li:last-child,.feed article:last-child{border-bottom:0}
+time{color:var(--mut);font-size:11px}
+.feed article{display:grid;grid-template-columns:1fr auto;gap:3px 7px}
+.feed article p{grid-column:1/-1;margin:0;color:var(--mut)}
+.task-line b{margin-inline-start:auto}
+.task-line+.quick-links{margin-top:8px}
+.tt{min-width:680px}
+.content:has(>.tt){overflow-x:auto}
+@media(max-width:1120px){.account-name{display:none}.erp-top{padding-inline:16px}.content{padding-inline:16px}.enrollment-bars{grid-template-columns:1fr}}
+@media(max-width:900px){
+  .erp-shell,.erp-shell.compact,[dir=rtl] .erp-shell{grid-template-columns:minmax(0,1fr)}
+  .erp-nav{display:none;position:fixed;inset-block:0;inset-inline-start:0;width:min(280px,84vw);z-index:12}
+  .drawer-open .erp-nav{display:flex}
+  .compact .brand-copy,.compact .erp-nav a span,.compact .erp-nav summary span,.compact .nav-footer span{display:revert}
+  .compact .erp-nav summary{justify-content:space-between}
+  .compact .erp-nav a{justify-content:flex-start;padding-inline:9px}
+  .drawer-open .drawer-scrim{display:block;position:fixed;inset:0;background:#17212e66;border-radius:0;z-index:11}
+  .dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:600px){
+  .erp-top{gap:6px;padding:7px 10px;justify-content:space-between;flex-wrap:wrap}
+  .erp-toolbar{gap:4px}.toolbar-context{gap:4px}
+  .breadcrumb,.erp-search span,.erp-search kbd,.account-name,.erp-account summary>svg{display:none}
+  .erp-account summary{padding:0}
+  .erp-search{min-width:34px;width:34px;justify-content:center;padding:0}
+  .erp-year{max-width:110px}
+  .content{padding:17px 10px 32px}
+  .dashboard-title{align-items:flex-start;flex-direction:column;gap:8px;margin-bottom:12px}
+  .dashboard-title h1{font-size:23px}
+  .dashboard-filter{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:7px}
+  .dashboard-filter label{display:grid;gap:3px}
+  .dashboard-filter:has(label:nth-of-type(3)) label:nth-of-type(2){grid-column:1/-1;grid-row:2}
+  .dashboard-filter select{width:100%}
+  .filter-caption{display:none}
+  .dashboard-metrics{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+  .dashboard-grid{grid-template-columns:minmax(0,1fr);gap:9px}
+  .panel-wide{grid-column:auto}
+  .panel-header,.panel-body{padding-inline:10px}
+}
+@media(min-width:370px) and (max-width:600px){
+  .dashboard-metrics:has(> :nth-child(5)){grid-template-columns:repeat(6,minmax(0,1fr))}
+  .dashboard-metrics:has(> :nth-child(5)) .metric{grid-column:span 2;padding-inline:8px}
+  .dashboard-metrics:has(> :nth-child(5)) .metric:nth-child(-n+2){grid-column:span 3}
+  .metric-label{gap:5px}
+}
+@media print{
+  .erp-shell,[dir=rtl] .erp-shell{display:block}
+  .dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dash-panel,.metric{break-inside:avoid}
+  .chart-values{display:none}
+  .chart-frame{height:125px}
+  .content{padding:0}
+}

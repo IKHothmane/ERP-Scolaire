@@ -2,12 +2,15 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { applyPendingRestore } from './backup-core.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const dataDir = process.env.ERP_DATA_DIR || path.join(root, 'data');
 fs.mkdirSync(dataDir, { recursive: true });
 
-export const db = new DatabaseSync(process.env.ERP_DB || path.join(dataDir, 'erp.sqlite'));
+export const dbFile = process.env.ERP_DB || path.join(dataDir, 'erp.sqlite');
+applyPendingRestore(dataDir, dbFile); // restauration demandée depuis l'interface : appliquée avant l'ouverture de la base
+export const db = new DatabaseSync(dbFile);
 db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
 
 db.exec(`

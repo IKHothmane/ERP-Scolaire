@@ -1,31 +1,12 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import os from 'node:os';
-import path from 'node:path';
-import fs from 'node:fs';
+import { startServer, login as loginTo, PW } from './helpers.js';
 
-const PORT = 4112, BASE = `http://127.0.0.1:${PORT}/api`, PW = 'Demo@2026!';
-let srv, dir;
-before(async () => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'erp-test2-'));
-  srv = spawn(process.execPath, ['src/server.js'], { env: { ...process.env, PORT: String(PORT), ERP_DATA_DIR: dir, ERP_DB: path.join(dir, 't.sqlite'), DEV_AUTOLOGIN: '', NO_AUTO_BACKUP: '1' }, stdio: 'ignore' });
-  for (let i = 0; i < 120; i++) { try { await fetch(BASE + '/me'); return; } catch { await new Promise((r) => setTimeout(r, 250)); } }
-  throw new Error('server did not start');
-});
-after(() => { srv?.kill(); });
-
-async function login(email) {
-  const r = await fetch(BASE + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password: PW }) });
-  assert.equal(r.status, 200, `login ${email}`);
-  const cookie = r.headers.get('set-cookie').split(';')[0];
-  const call = async (p, o = {}) => {
-    const res = await fetch(BASE + p, { method: o.method || 'GET', headers: { cookie, ...(o.body ? { 'Content-Type': 'application/json' } : {}), ...(o.headers || {}) }, body: o.body ? JSON.stringify(o.body) : undefined });
-    const ct = res.headers.get('content-type') || '';
-    return { status: res.status, ct, json: ct.includes('json') ? await res.json().catch(() => null) : null, buf: ct.includes('pdf') || ct.includes('octet') ? Buffer.from(await res.arrayBuffer()) : null };
-  };
-  return call;
-}
+const PORT = 4112;
+let S, BASE;
+before(async () => { S = await startServer({ port: PORT }); BASE = S.base; });
+after(async () => { await S?.stop(); });
+const login = (email) => loginTo(BASE, email);
 
 test('comptabilité : écritures équilibrées, balance, dépense, résultat', async () => {
   const c = await login('comptable@ecole.local');

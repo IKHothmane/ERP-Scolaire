@@ -51,7 +51,7 @@ export function seed({ reset = false } = {}) {
   if (reset) {
     db.exec('PRAGMA foreign_keys=OFF');
     for (const t of MODULE_TABLES.filter((x) => !['accounts', 'journals'].includes(x))) db.exec(`DELETE FROM ${t}`);
-    for (const t of ['audit_log', 'sessions', 'users', 'announcements', 'loans', 'books', 'payments', 'invoices', 'fee_plans', 'grades', 'assessments', 'attendance', 'timetable',
+    for (const t of ['enrollments', 'sequences', 'audit_log', 'sessions', 'users', 'announcements', 'loans', 'books', 'payments', 'invoices', 'fee_plans', 'grades', 'assessments', 'attendance', 'timetable',
       'student_parents', 'students', 'parents', 'class_subjects', 'classes', 'staff', 'teachers', 'level_subjects', 'subjects', 'levels', 'years', 'school']) db.exec(`DELETE FROM ${t}`);
     db.exec('PRAGMA foreign_keys=ON');
   }

@@ -1,61 +1,114 @@
 import express from 'express';
 import { db, tx } from './db.js';
 import {
-  COOKIE, hashPassword, verifyPassword, createSession, destroySession, userFromToken, parseCookies,
+  COOKIE, hashPassword, verifyPassword, createSession, destroySession, destroyOtherSessions, userFromToken, parseCookies,
   setSessionCookie, clearSessionCookie, can, audit, visibleStudentIds, visibleClassIds,
 } from './auth.js';
+import { checkPassword } from './password.js';
+import { makeLimiter } from './ratelimit.js';
+import { nextSeq, getSetting, setSetting } from './settings.js';
+import { backupStatus } from './backup.js';
+import { licenseGate, licenseSummary, installLicense, studentLimitReached } from './license.js';
 import { classResults, bulletin, classSubjects } from './grades.js';
+import { dashboardOverview } from './dashboard.js';
 import './modules/schema.js';
-import { postInvoice, postPayment, unpostInvoice, registerAccounting } from './modules/accounting.js';
+import { postInvoice, postPayment, reverseInvoice, reversePayment, registerAccounting } from './modules/accounting.js';
 import { registerTransport, registerTransportPublic } from './modules/transport.js';
 import { registerSchoolLife } from './modules/school_life.js';
 import { registerMessaging } from './modules/messaging.js';
 import { registerDocuments, registerDocumentsPublic } from './modules/documents.js';
 import { registerImportBackup } from './modules/import_backup.js';
-import { err, today, isDate, inList, T, I, R, D, B, E, coerce, pick, dbMsg, mountCrud } from './core.js';
+import { err, today, isDate, inList, T, I, R, D, B, E, coerce, pick, dbMsg, mountCrud, HttpError, sendErr, pageParams, round2 } from './core.js';
 
 export const api = express.Router();
 api.use(express.json({ limit: '1mb' }));
+api.use((req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
 
+/* ---------- protection contre les requêtes inter-sites (CSRF) ----------
+   Toute écriture venant d'un navigateur doit provenir de la même origine que la page (en-tête Origin / Sec-Fetch-Site).
+   Les clients sans navigateur (boîtiers GPS, scripts) n'envoient pas ces en-têtes et ne sont pas concernés. */
+const SAFE = new Set(['GET', 'HEAD', 'OPTIONS']);
+const extraOrigins = () => String(process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+api.use((req, res, next) => {
+  if (SAFE.has(req.method)) return next();
+  const site = req.headers['sec-fetch-site'];
+  if (site === 'cross-site') return err(res, 403, 'Requête inter-sites refusée');
+  const origin = req.headers.origin;
+  if (origin && origin !== 'null') {
+    let host = '';
+    try { host = new URL(origin).host.toLowerCase(); } catch { /* origine illisible : refusée plus bas */ }
+    if (host !== String(req.headers.host || '').toLowerCase() && !extraOrigins().includes(origin.toLowerCase())) return err(res, 403, 'Origine non autorisée');
+  } else if (origin === 'null') return err(res, 403, 'Origine non autorisée');
+  next();
+});
 
-/* ---------- login throttle (simple, in memory) ---------- */
-const attempts = new Map();
-function throttled(key) {
-  const a = attempts.get(key);
-  return a && a.n >= 8 && Date.now() - a.t < 10 * 60 * 1000;
-}
-function noteFail(key) {
-  const a = attempts.get(key);
-  if (!a || Date.now() - a.t > 10 * 60 * 1000) attempts.set(key, { n: 1, t: Date.now() });
-  else a.n++;
-}
+/* ---------- limitation des essais de connexion ---------- */
+const WINDOW = 10 * 60 * 1000;
+const byPair = makeLimiter({ max: 8, windowMs: WINDOW });      // même IP + même compte
+const byAccount = makeLimiter({ max: 25, windowMs: WINDOW });  // même compte, toutes IP (attaque distribuée)
+const byIp = makeLimiter({ max: 30, windowMs: WINDOW });       // même IP, comptes variés
 
 /* ---------- auth ---------- */
-// Connexion désactivée pour l'instant : admin automatique, uniquement tant que le serveur écoute en local (127.0.0.1).
-// Pour réactiver l'écran de connexion : DEV_AUTOLOGIN= (vide) ou REQUIRE_LOGIN=1.
-const LOCAL_ONLY = ['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST || '127.0.0.1');
-const DEV_AUTOLOGIN = process.env.REQUIRE_LOGIN ? '' : (process.env.DEV_AUTOLOGIN ?? (LOCAL_ONLY ? 'admin@ecole.local' : ''));
+// Connexion automatique : UNIQUEMENT pour le développement (ERP_DEV=1), serveur lié à la boucle locale et requête venant de la boucle locale.
+const LOCAL_BIND = ['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST || '127.0.0.1');
+const DEV_EMAIL = process.env.ERP_DEV === '1' ? (process.env.DEV_AUTOLOGIN || 'admin@ecole.local') : '';
+const isLoopback = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
 
 api.use((req, res, next) => {
   const token = parseCookies(req.headers.cookie)[COOKIE];
   req.user = userFromToken(token);
-  if (!req.user && DEV_AUTOLOGIN && req.path !== '/auth/login' && req.path !== '/auth/logout' && req.query.manual !== '1') {
-    const u = db.prepare('SELECT id FROM users WHERE email=? AND active=1').get(DEV_AUTOLOGIN);
+  req.sessionToken = token;
+  if (!req.user && DEV_EMAIL && LOCAL_BIND && isLoopback(req) && req.path !== '/auth/login' && req.path !== '/auth/logout' && req.query.manual !== '1') {
+    const u = db.prepare('SELECT id FROM users WHERE email=? AND active=1').get(DEV_EMAIL);
     if (u) { const t = createSession(u.id); setSessionCookie(res, t); req.user = userFromToken(t); }
   }
   next();
 });
 
+/* ---------- installation initiale (base sans utilisateur) ---------- */
+const setupNeeded = () => !db.prepare('SELECT 1 FROM users LIMIT 1').get();
+api.get('/setup/status', (req, res) => res.json({ needed: setupNeeded() }));
+api.post('/setup', (req, res) => {
+  if (!setupNeeded()) return err(res, 409, 'L\'installation est déjà faite');
+  const token = process.env.ERP_SETUP_TOKEN;
+  if (token ? (req.body?.setup_token !== token) : !isLoopback(req)) return err(res, 403, token ? 'Jeton d\'installation incorrect' : 'L\'installation se fait depuis l\'ordinateur qui héberge le logiciel (ou avec ERP_SETUP_TOKEN)');
+  try {
+    const b = req.body || {};
+    const name = coerce(T(true, 120), b.school_name, 'school_name');
+    const label = coerce(T(true, 20), b.year_label, 'year_label');
+    const start = coerce(D(true), b.year_start, 'year_start'), end = coerce(D(true), b.year_end, 'year_end');
+    if (end <= start) throw new Error('La fin de l\'année doit suivre son début');
+    const email = coerce(T(true, 120), b.admin_email, 'admin_email').toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('Adresse e-mail invalide');
+    const adminName = coerce(T(true, 120), b.admin_name, 'admin_name');
+    const bad = checkPassword(b.admin_password, { email, name: adminName });
+    if (bad) throw new Error(bad);
+    let uid;
+    tx(() => {
+      if (setupNeeded() === false) throw new HttpError(409, 'L\'installation est déjà faite');
+      db.prepare('DELETE FROM school').run();
+      db.prepare('INSERT INTO school(id,name,city,currency) VALUES (1,?,?,?)').run(name, b.city ? String(b.city).slice(0, 80) : null, 'MAD');
+      db.prepare('INSERT INTO years(label,start_date,end_date,current) VALUES (?,?,?,1)').run(label, start, end);
+      uid = Number(db.prepare('INSERT INTO users(email,name,role,password_hash) VALUES (?,?,?,?)').run(email, adminName, 'admin', hashPassword(String(b.admin_password))).lastInsertRowid);
+      setSetting('installed_on', today());
+    });
+    audit({ id: uid }, 'setup', 'school', 1);
+    setSessionCookie(res, createSession(uid));
+    res.status(201).json({ ok: true });
+  } catch (e) { sendErr(res, e); }
+});
+
 api.post('/auth/login', (req, res) => {
   const { email = '', password = '' } = req.body || {};
-  const key = `${req.ip}|${String(email).toLowerCase()}`;
-  if (throttled(key)) return err(res, 429, 'Trop de tentatives, réessayez plus tard');
-  const u = db.prepare('SELECT * FROM users WHERE email=? AND active=1').get(String(email).toLowerCase().trim());
+  const acct = String(email).toLowerCase().trim();
+  const pair = `${req.ip}|${acct}`;
+  if (byIp.blocked(req.ip) || byPair.blocked(pair) || byAccount.blocked(acct)) return err(res, 429, 'Trop de tentatives, réessayez dans quelques minutes');
+  const u = db.prepare('SELECT * FROM users WHERE email=? AND active=1').get(acct);
   if (!u || !verifyPassword(String(password), u.password_hash)) {
-    noteFail(key);
+    byPair.hit(pair); byAccount.hit(acct); byIp.hit(req.ip);
     return err(res, 401, 'Identifiants incorrects');
   }
-  attempts.delete(key);
+  byPair.clear(pair);
   setSessionCookie(res, createSession(u.id));
   audit(u, 'login');
   res.json({ ok: true });
@@ -79,11 +132,22 @@ registerDocumentsPublic(api);
 // everything below needs a session
 api.use((req, res, next) => (req.user ? next() : err(res, 401, 'Non connecté')));
 
+/* ---------- licence : lecture seule si évaluation terminée sans licence ---------- */
+api.use(licenseGate);
+api.get('/license', (req, res) => res.json(licenseSummary(req.user.role === 'admin')));
+api.put('/license', (req, res) => {
+  if (req.user.role !== 'admin') return err(res, 403, 'Accès refusé');
+  const r = installLicense(req.body?.license);
+  if (!r.ok) return err(res, 400, r.error);
+  audit(req.user, 'license-install', null, null, { license_id: r.payload.license_id, customer: r.payload.customer });
+  res.json(licenseSummary(true));
+});
+
 /* ---------- generic CRUD ---------- */
 // field types: t=text, i=int, r=real, d=date, e=enum(list), b=bool
 
 const RES = {
-  years: { table: 'years', order: 'label DESC', f: { label: T(true, 20), start_date: D(), end_date: D(), current: B() } },
+  years: { table: 'years', order: 'label DESC', f: { label: T(true, 20), start_date: D(), end_date: D(), sem2_start: D(), current: B() } },
   levels: { table: 'levels', order: 'position', f: { cycle: E(['primaire', 'college', 'lycee'], true), code: T(true, 20), name: T(true), name_ar: T(), position: I(true) } },
   subjects: { table: 'subjects', order: 'name', f: { name: T(true), name_ar: T() } },
   level_subjects: { table: 'level_subjects', order: 'level_id, subject_id', pk: ['level_id', 'subject_id', 'track'],
@@ -122,19 +186,78 @@ function scope(name, user) {
   return null;
 }
 
-function checkTimetable(d) {
+function checkTimetable(d, excludeId = -1) {
   if (!/^\d{2}:\d{2}$/.test(d.start_time) || !/^\d{2}:\d{2}$/.test(d.end_time) || d.start_time >= d.end_time) throw new Error('Horaires invalides');
-  const clash = db.prepare(`SELECT 1 FROM timetable WHERE day=? AND start_time<? AND end_time>? AND (class_id=? OR (teacher_id IS NOT NULL AND teacher_id=?))`)
-    .get(d.day, d.end_time, d.start_time, d.class_id, d.teacher_id ?? -1);
+  const clash = db.prepare(`SELECT 1 FROM timetable WHERE id<>? AND day=? AND start_time<? AND end_time>? AND (class_id=? OR (teacher_id IS NOT NULL AND teacher_id=?))`)
+    .get(excludeId, d.day, d.end_time, d.start_time, d.class_id, d.teacher_id ?? -1);
   if (clash) throw new Error('Conflit d\'horaire (classe ou enseignant déjà occupé)');
+  if (d.room) {
+    const room = db.prepare(`SELECT 1 FROM timetable WHERE id<>? AND day=? AND start_time<? AND end_time>? AND room=? AND class_id<>?`)
+      .get(excludeId, d.day, d.end_time, d.start_time, d.room, d.class_id);
+    if (room) throw new Error('Conflit d\'horaire (salle déjà occupée)');
+  }
 }
 
-RES.teachers.afterList = (rows, user) => (['parent', 'eleve'].includes(user.role)
-  ? rows.map(({ id, first_name, last_name, subject_id }) => ({ id, first_name, last_name, subject_id })) : rows);
+/* ----- élèves : capacité, doublons, suppression protégée ----- */
+function checkCapacity(classId, studentId, req) {
+  if (!classId) return;
+  const c = db.prepare('SELECT capacity, name FROM classes WHERE id=?').get(classId);
+  if (!c?.capacity) return;
+  const n = db.prepare("SELECT COUNT(*) c FROM students WHERE class_id=? AND status='inscrit' AND id<>?").get(classId, studentId ?? -1).c;
+  if (n >= c.capacity) {
+    if (req.body?.force && ['admin', 'directeur'].includes(req.user.role)) return;
+    throw new HttpError(409, `Classe ${c.name} complète (${n}/${c.capacity}). La direction peut forcer l'inscription.`);
+  }
+}
+function checkDuplicate(d, selfId, req) {
+  if (req.body?.force || !d.birth_date || !d.first_name || !d.last_name) return;
+  const x = db.prepare('SELECT id FROM students WHERE lower(first_name)=lower(?) AND lower(last_name)=lower(?) AND birth_date=? AND id<>?').get(d.first_name, d.last_name, d.birth_date, selfId ?? -1);
+  if (x) throw new HttpError(409, `Un élève avec ces nom, prénom et date de naissance existe déjà (doublon, fiche n° ${x.id}). Vérifiez ou forcez la création.`);
+}
+const HISTORY = [['factures', 'SELECT COUNT(*) c FROM invoices WHERE student_id=?'], ['notes', 'SELECT COUNT(*) c FROM grades WHERE student_id=?'],
+  ['absences', 'SELECT COUNT(*) c FROM attendance WHERE student_id=?'], ['incidents', 'SELECT COUNT(*) c FROM incidents WHERE student_id=?'],
+  ['documents', 'SELECT COUNT(*) c FROM documents WHERE student_id=?'], ['prêts', 'SELECT COUNT(*) c FROM loans WHERE student_id=?'],
+  ['quiz et devoirs', 'SELECT (SELECT COUNT(*) FROM quiz_attempts WHERE student_id=s.id) + (SELECT COUNT(*) FROM homework_submissions WHERE student_id=s.id) c FROM students s WHERE s.id=?'],
+  ['inscriptions antérieures', 'SELECT COUNT(*) c FROM enrollments e JOIN students s ON s.id=e.student_id WHERE e.student_id=? AND e.year_id NOT IN (SELECT year_id FROM classes WHERE id=s.class_id)']];
+
+RES.teachers.afterList = (rows, user) => (['admin', 'directeur', 'secretaire', 'comptable'].includes(user.role)
+  ? rows : rows.map(({ id, first_name, last_name, subject_id }) => ({ id, first_name, last_name, subject_id })));
 RES.announcements.beforeInsert = (d) => { if (!d.created_on) d.created_on = today(); };
-RES.students.beforeInsert = (d) => { if (!d.status) d.status = 'inscrit'; };
+RES.students.beforeInsert = (d, req) => {
+  if (studentLimitReached()) throw new HttpError(402, 'Limite d\'élèves de la licence atteinte : contactez l\'éditeur pour l\'étendre');
+  if (!d.status) d.status = 'inscrit';
+  checkDuplicate(d, null, req);
+  if (d.status === 'inscrit') checkCapacity(d.class_id, null, req);
+};
+RES.students.beforeUpdate = (data, existing, req) => {
+  const m = { ...existing, ...data };
+  if (['first_name', 'last_name', 'birth_date'].some((k) => k in data)) checkDuplicate(m, existing.id, req);
+  if (m.status === 'inscrit' && (data.class_id !== undefined && data.class_id !== existing.class_id || (data.status === 'inscrit' && existing.status !== 'inscrit'))) checkCapacity(m.class_id, existing.id, req);
+};
+RES.students.beforeDelete = (row) => {
+  const found = HISTORY.filter(([, sql]) => db.prepare(sql).get(row.id).c > 0).map(([label]) => label);
+  if (found.length) throw new HttpError(409, `Cet élève a un historique (${found.join(', ')}) : passez son statut à « radié » au lieu de le supprimer.`);
+};
 RES.students.filters = ['status'];
 RES.timetable.beforeInsert = (d) => checkTimetable(d);
+RES.timetable.beforeUpdate = (data, existing) => checkTimetable({ ...existing, ...data }, existing.id);
+RES.classes.beforeDelete = (row) => {
+  const n = (sql) => db.prepare(sql).get(row.id).c;
+  if (n('SELECT COUNT(*) c FROM students WHERE class_id=?') || n('SELECT COUNT(*) c FROM enrollments WHERE class_id=?') || n('SELECT COUNT(*) c FROM assessments WHERE class_id=?'))
+    throw new HttpError(409, 'Cette classe a des élèves, des inscriptions ou des évaluations : elle ne peut pas être supprimée.');
+};
+RES.levels.beforeDelete = (row) => {
+  if (db.prepare('SELECT COUNT(*) c FROM classes WHERE level_id=?').get(row.id).c) throw new HttpError(409, 'Ce niveau est utilisé par des classes.');
+};
+RES.years.beforeInsert = (d) => { if (d.current) db.prepare('UPDATE years SET current=0 WHERE current=1').run(); };
+RES.years.beforeUpdate = (data, existing) => {
+  if (data.current === 1) db.prepare('UPDATE years SET current=0 WHERE current=1 AND id<>?').run(existing.id);
+  else if (data.current === 0 && existing.current === 1) throw new HttpError(409, 'Une année doit rester courante : activez d\'abord une autre année.');
+};
+RES.years.beforeDelete = (row) => {
+  if (row.current) throw new HttpError(409, 'L\'année courante ne peut pas être supprimée.');
+  if (db.prepare('SELECT COUNT(*) c FROM classes WHERE year_id=?').get(row.id).c) throw new HttpError(409, 'Cette année a des classes.');
+};
 for (const [name, def] of Object.entries(RES)) { def.scope = (u) => scope(name, u); mountCrud(api, name, def); }
 
 /* level_subjects (composite key) */
@@ -262,28 +385,41 @@ function teacherOwnsClass(user, classId) {
 api.post('/attendance/bulk', (req, res) => {
   if (!can(req.user, 'attendance', 'write')) return err(res, 403, 'Accès refusé');
   const { class_id, date, records } = req.body || {};
+  const period = req.body?.period == null ? 0 : Number(req.body.period);
+  if (!Number.isInteger(period) || period < 0 || period > 20) return err(res, 400, 'Séance invalide (0 = journée, 1 à 20)');
   if (!isDate(date)) return err(res, 400, 'Date invalide');
   if (!Array.isArray(records)) return err(res, 400, 'Liste requise');
   if (!teacherOwnsClass(req.user, Number(class_id))) return err(res, 403, 'Cette classe ne vous est pas affectée');
   try {
     tx(() => {
-      db.prepare(`DELETE FROM attendance WHERE date=? AND student_id IN (SELECT id FROM students WHERE class_id=?)`).run(date, Number(class_id));
+      // seule la séance concernée est remplacée : l'appel d'un autre enseignant (autre séance) n'est jamais effacé
+      db.prepare(`DELETE FROM attendance WHERE date=? AND period=? AND student_id IN (SELECT id FROM students WHERE class_id=?)`).run(date, period, Number(class_id));
       for (const r of records) {
         if (!['absence', 'retard'].includes(r.kind)) continue;
         const ok = db.prepare('SELECT 1 FROM students WHERE id=? AND class_id=?').get(Number(r.student_id), Number(class_id));
         if (!ok) throw new Error('Élève hors de la classe');
-        db.prepare('INSERT INTO attendance(student_id,date,kind,minutes,justified,reason,recorded_by) VALUES (?,?,?,?,?,?,?)')
-          .run(Number(r.student_id), date, r.kind, r.kind === 'retard' ? Number(r.minutes) || 0 : null, r.justified ? 1 : 0, r.reason ? String(r.reason).slice(0, 200) : null, req.user.id);
+        db.prepare('INSERT INTO attendance(student_id,date,kind,minutes,justified,reason,recorded_by,period,teacher_id) VALUES (?,?,?,?,?,?,?,?,?)')
+          .run(Number(r.student_id), date, r.kind, r.kind === 'retard' ? Number(r.minutes) || 0 : null, r.justified ? 1 : 0, r.reason ? String(r.reason).slice(0, 200) : null, req.user.id, period, req.user.role === 'enseignant' ? req.user.ref_id : null);
       }
+      db.prepare(`INSERT INTO attendance_rolls (class_id, date, period, expected, absent)
+        SELECT ?, ?, ?, COUNT(*), COUNT(*) FILTER (WHERE EXISTS (
+          SELECT 1 FROM attendance a WHERE a.student_id=e.student_id AND a.date=? AND a.period=? AND a.kind='absence'
+        )) FROM enrollments e WHERE e.class_id=? AND e.status='inscrit' HAVING COUNT(*) > 0
+        ON CONFLICT (class_id,date,period) DO UPDATE SET expected=excluded.expected, absent=excluded.absent`)
+        .run(Number(class_id), date, period, date, period, Number(class_id));
     });
-    audit(req.user, 'attendance', 'classes', Number(class_id), { date, n: records.length });
+    audit(req.user, 'attendance', 'classes', Number(class_id), { date, period, n: records.length });
     res.json({ ok: true });
   } catch (e) { err(res, 400, dbMsg(e)); }
 });
 api.put('/attendance/:id', (req, res) => {
   if (!can(req.user, 'attendance', 'write')) return err(res, 403, 'Accès refusé');
   const { justified, reason } = req.body || {};
-  db.prepare('UPDATE attendance SET justified=?, reason=? WHERE id=?').run(justified ? 1 : 0, reason ? String(reason).slice(0, 200) : null, Number(req.params.id));
+  const row = db.prepare('SELECT a.id, s.class_id FROM attendance a JOIN students s ON s.id=a.student_id WHERE a.id=?').get(Number(req.params.id));
+  if (!row) return err(res, 404, 'Introuvable');
+  if (!teacherOwnsClass(req.user, row.class_id)) return err(res, 403, 'Cette classe ne vous est pas affectée');
+  db.prepare('UPDATE attendance SET justified=?, reason=? WHERE id=?').run(justified ? 1 : 0, reason ? String(reason).slice(0, 200) : null, row.id);
+  audit(req.user, 'update', 'attendance', row.id, { justified: !!justified });
   res.json({ ok: true });
 });
 
@@ -388,9 +524,10 @@ api.get('/bulletin/:studentId', (req, res) => {
 
 /* ---------- finance ---------- */
 const invoiceSql = `SELECT i.*, s.first_name, s.last_name, s.class_id,
-    COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id),0) AS paid,
+    COALESCE((SELECT SUM(p.amount) FROM valid_payments p WHERE p.invoice_id=i.id),0) AS paid,
     (i.amount - i.discount) AS due_total
   FROM invoices i JOIN students s ON s.id=i.student_id`;
+const STATUS_SQL = `CASE WHEN paid >= due_total - 0.005 THEN 'payee' WHEN due_date < ? THEN 'impayee' WHEN paid > 0 THEN 'partielle' ELSE 'a_payer' END`;
 
 api.get('/invoices', (req, res) => {
   if (!can(req.user, 'invoices', 'read')) return err(res, 403, 'Accès refusé');
@@ -399,10 +536,14 @@ api.get('/invoices', (req, res) => {
   if (ids) { where.push(`i.student_id IN (${inList(ids)})`); params.push(...ids); }
   if (req.query.student_id) { where.push('i.student_id=?'); params.push(Number(req.query.student_id)); }
   if (req.query.class_id) { where.push('s.class_id=?'); params.push(Number(req.query.class_id)); }
-  let rows = db.prepare(`${invoiceSql} WHERE ${where.join(' AND ')} ORDER BY i.due_date DESC, i.id DESC LIMIT 3000`).all(...params);
-  rows = rows.map((r) => ({ ...r, balance: Math.round((r.due_total - r.paid) * 100) / 100,
-    status: r.paid >= r.due_total - 0.005 ? 'payee' : r.due_date < today() ? 'impayee' : (r.paid > 0 ? 'partielle' : 'a_payer') }));
-  if (req.query.status) rows = rows.filter((r) => r.status === req.query.status);
+  const sql = `SELECT *, ${STATUS_SQL} AS status FROM (${invoiceSql} WHERE ${where.join(' AND ')}) x`;
+  const filter = ['payee', 'impayee', 'partielle', 'a_payer'].includes(req.query.status) ? ' WHERE status=?' : '';
+  const base = [today(), ...params];
+  const total = db.prepare(`SELECT COUNT(*) c FROM (${sql})${filter}`).get(...base, ...(filter ? [req.query.status] : [])).c;
+  const { limit, offset } = pageParams(req, 10000, 1000);
+  const rows = db.prepare(`SELECT * FROM (${sql})${filter} ORDER BY due_date DESC, id DESC LIMIT ${limit} OFFSET ${offset}`).all(...base, ...(filter ? [req.query.status] : []))
+    .map((r) => ({ ...r, balance: round2(r.due_total - r.paid) }));
+  res.set('X-Total-Count', String(total));
   res.json(rows);
 });
 
@@ -410,10 +551,10 @@ api.post('/invoices', (req, res) => {
   if (!can(req.user, 'invoices', 'write')) return err(res, 403, 'Accès refusé');
   try {
     const b = req.body || {};
-    const amount = coerce(R(true), b.amount, 'amount');
+    const amount = round2(coerce(R(true), b.amount, 'amount'));
     if (amount <= 0) throw new Error('Montant invalide');
     const sid = coerce(I(true), b.student_id, 'student_id');
-    const discount = coerce(R(), b.discount, 'discount') ?? 0;
+    const discount = round2(coerce(R(), b.discount, 'discount') ?? 0);
     if (discount < 0 || discount > amount) throw new Error('Remise invalide');
     const id = createInvoice({ student_id: sid, label: coerce(T(true), b.label, 'label'), kind: b.kind || 'autre', due_date: coerce(D(true), b.due_date, 'due_date'), amount, discount });
     audit(req.user, 'create', 'invoices', id);
@@ -421,17 +562,19 @@ api.post('/invoices', (req, res) => {
   } catch (e) { err(res, 400, dbMsg(e)); }
 });
 
+/** Numéro de facture : séquence annuelle persistante, jamais réutilisée (même après annulation). */
 function nextNumber() {
   const y = new Date().getFullYear();
-  const n = db.prepare("SELECT COUNT(*) c FROM invoices WHERE number LIKE ?").get(`F${y}-%`).c + 1;
-  return `F${y}-${String(n).padStart(5, '0')}`;
+  return `F${y}-${String(nextSeq(`invoice-${y}`)).padStart(5, '0')}`;
 }
 export function createInvoice(d) {
-  const r = db.prepare('INSERT INTO invoices(number,student_id,label,kind,issue_date,due_date,amount,discount) VALUES (?,?,?,?,?,?,?,?)')
-    .run(nextNumber(), d.student_id, d.label, d.kind, d.issue_date || today(), d.due_date, d.amount, d.discount || 0);
-  const id = Number(r.lastInsertRowid);
-  postInvoice(db.prepare('SELECT * FROM invoices WHERE id=?').get(id));
-  return id;
+  return tx(() => {
+    const r = db.prepare('INSERT INTO invoices(number,student_id,label,kind,issue_date,due_date,amount,discount) VALUES (?,?,?,?,?,?,?,?)')
+      .run(nextNumber(), d.student_id, d.label, d.kind, d.issue_date || today(), d.due_date, round2(d.amount), round2(d.discount || 0));
+    const id = Number(r.lastInsertRowid);
+    postInvoice(db.prepare('SELECT * FROM invoices WHERE id=?').get(id));
+    return id;
+  });
 }
 
 /** Generate invoices of a fee plan for a class/level, one per month for tuition. */
@@ -468,8 +611,8 @@ api.post('/invoices/:id/payments', (req, res) => {
     const inv = db.prepare(`${invoiceSql} WHERE i.id=? AND i.cancelled=0`).get(Number(req.params.id));
     if (!inv) return err(res, 404, 'Facture introuvable');
     const b = req.body || {};
-    const amount = coerce(R(true), b.amount, 'amount');
-    const balance = inv.due_total - inv.paid;
+    const amount = round2(coerce(R(true), b.amount, 'amount'));
+    const balance = round2(inv.due_total - inv.paid);
     if (amount <= 0) throw new Error('Montant invalide');
     if (amount > balance + 0.005) throw new Error(`Le montant dépasse le solde restant (${balance.toFixed(2)} MAD)`);
     const method = coerce(E(['especes', 'cheque', 'virement', 'carte', 'autre'], true), b.method || 'especes', 'method');
@@ -478,7 +621,25 @@ api.post('/invoices/:id/payments', (req, res) => {
     postPayment(db.prepare('SELECT * FROM payments WHERE id=?').get(Number(r.lastInsertRowid)), inv.number);
     audit(req.user, 'payment', 'invoices', inv.id, { amount, method });
     res.status(201).json({ id: Number(r.lastInsertRowid) });
-  } catch (e) { err(res, 400, dbMsg(e)); }
+  } catch (e) { sendErr(res, e); }
+});
+
+/** Annulation d'un paiement (chèque rejeté, erreur de saisie) : le paiement reste visible, marqué annulé, avec une écriture comptable inverse. */
+api.post('/payments/:id/cancel', (req, res) => {
+  if (!can(req.user, 'payments', 'write')) return err(res, 403, 'Accès refusé');
+  try {
+    const reason = String(req.body?.reason || '').trim();
+    if (reason.length < 3) throw new Error('Motif obligatoire (3 caractères minimum)');
+    const p = db.prepare('SELECT * FROM payments WHERE id=?').get(Number(req.params.id));
+    if (!p) return err(res, 404, 'Paiement introuvable');
+    if (p.voided_at) throw new Error('Ce paiement est déjà annulé');
+    tx(() => {
+      db.prepare("UPDATE payments SET voided_at=datetime('now'), voided_by=?, void_reason=? WHERE id=?").run(req.user.id, reason.slice(0, 200), p.id);
+      reversePayment(p);
+    });
+    audit(req.user, 'payment-void', 'payments', p.id, { reason, amount: p.amount });
+    res.json({ ok: true });
+  } catch (e) { sendErr(res, e); }
 });
 api.get('/invoices/:id/payments', (req, res) => {
   if (!can(req.user, 'payments', 'read')) return err(res, 403, 'Accès refusé');
@@ -488,22 +649,29 @@ api.get('/invoices/:id/payments', (req, res) => {
 });
 api.post('/invoices/:id/cancel', (req, res) => {
   if (!can(req.user, 'invoices', 'write')) return err(res, 403, 'Accès refusé');
-  const paid = db.prepare('SELECT COALESCE(SUM(amount),0) s FROM payments WHERE invoice_id=?').get(Number(req.params.id)).s;
+  const paid = db.prepare('SELECT COALESCE(SUM(amount),0) s FROM valid_payments WHERE invoice_id=?').get(Number(req.params.id)).s;
   if (paid > 0) return err(res, 400, 'Facture déjà payée en partie : annulation impossible');
-  db.prepare('UPDATE invoices SET cancelled=1 WHERE id=?').run(Number(req.params.id));
-  unpostInvoice(Number(req.params.id));
-  audit(req.user, 'cancel', 'invoices', Number(req.params.id));
+  const inv = db.prepare('SELECT * FROM invoices WHERE id=?').get(Number(req.params.id));
+  if (!inv) return err(res, 404, 'Facture introuvable');
+  if (inv.cancelled) return err(res, 400, 'Facture déjà annulée');
+  try {
+    tx(() => {
+      db.prepare('UPDATE invoices SET cancelled=1 WHERE id=?').run(inv.id);
+      reverseInvoice(inv); // écriture inverse : l'écriture d'origine reste dans les livres
+    });
+  } catch (e) { return sendErr(res, e); }
+  audit(req.user, 'cancel', 'invoices', inv.id);
   res.json({ ok: true });
 });
 
 api.get('/finance/summary', (req, res) => {
   if (!can(req.user, 'fee_plans', 'read')) return err(res, 403, 'Accès refusé');
   const t = db.prepare(`SELECT COALESCE(SUM(i.amount-i.discount),0) AS billed,
-      COALESCE(SUM((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id)),0) AS collected
+      COALESCE(SUM((SELECT SUM(p.amount) FROM valid_payments p WHERE p.invoice_id=i.id)),0) AS collected
     FROM invoices i WHERE i.cancelled=0`).get();
-  const overdue = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(i.amount-i.discount-COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id),0)),0) AS amount
-    FROM invoices i WHERE i.cancelled=0 AND i.due_date<? AND (i.amount-i.discount) > COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id),0)+0.005`).get(today());
-  const byMonth = db.prepare(`SELECT substr(paid_on,1,7) AS month, SUM(amount) AS total FROM payments GROUP BY 1 ORDER BY 1 DESC LIMIT 12`).all().reverse();
+  const overdue = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(i.amount-i.discount-COALESCE((SELECT SUM(p.amount) FROM valid_payments p WHERE p.invoice_id=i.id),0)),0) AS amount
+    FROM invoices i WHERE i.cancelled=0 AND i.due_date<? AND (i.amount-i.discount) > COALESCE((SELECT SUM(p.amount) FROM valid_payments p WHERE p.invoice_id=i.id),0)+0.005`).get(today());
+  const byMonth = db.prepare(`SELECT substr(paid_on,1,7) AS month, SUM(amount) AS total FROM valid_payments GROUP BY 1 ORDER BY 1 DESC LIMIT 12`).all().reverse();
   res.json({ billed: t.billed, collected: t.collected, outstanding: t.billed - t.collected, overdue_count: overdue.n, overdue_amount: overdue.amount, by_month: byMonth });
 });
 
@@ -546,9 +714,11 @@ api.post('/users', (req, res) => {
     const b = req.body || {};
     const role = coerce(E(['admin', 'directeur', 'secretaire', 'comptable', 'enseignant', 'parent', 'eleve'], true), b.role, 'role');
     const pw = String(b.password || '');
-    if (pw.length < 8) throw new Error('Mot de passe : 8 caractères minimum');
+    const email = coerce(T(true), b.email, 'email').toLowerCase();
+    const bad = checkPassword(pw, { email });
+    if (bad) throw new Error(bad);
     const r = db.prepare('INSERT INTO users(email,name,role,password_hash,ref_id) VALUES (?,?,?,?,?)')
-      .run(coerce(T(true), b.email, 'email').toLowerCase(), coerce(T(true), b.name, 'name'), role, hashPassword(pw), b.ref_id ? Number(b.ref_id) : null);
+      .run(email, coerce(T(true), b.name, 'name'), role, hashPassword(pw), b.ref_id ? Number(b.ref_id) : null);
     audit(req.user, 'create', 'users', Number(r.lastInsertRowid));
     res.status(201).json({ id: Number(r.lastInsertRowid) });
   } catch (e) { err(res, 400, dbMsg(e)); }
@@ -558,9 +728,12 @@ api.put('/users/:id', (req, res) => {
   try {
     const b = req.body || {};
     if (b.password) {
-      if (String(b.password).length < 8) throw new Error('Mot de passe : 8 caractères minimum');
+      const target = db.prepare('SELECT email FROM users WHERE id=?').get(Number(req.params.id));
+      if (!target) return err(res, 404, 'Utilisateur introuvable');
+      const bad = checkPassword(String(b.password), { email: target.email });
+      if (bad) throw new Error(bad);
       db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(String(b.password)), Number(req.params.id));
-      db.prepare('DELETE FROM sessions WHERE user_id=?').run(Number(req.params.id));
+      destroyOtherSessions(Number(req.params.id), Number(req.params.id) === req.user.id ? req.sessionToken : null);
     }
     if (b.active !== undefined) {
       if (Number(req.params.id) === req.user.id && !b.active) throw new Error('Impossible de désactiver votre propre compte');
@@ -574,8 +747,11 @@ api.post('/me/password', (req, res) => {
   const { current = '', next = '' } = req.body || {};
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
   if (!verifyPassword(String(current), u.password_hash)) return err(res, 400, 'Mot de passe actuel incorrect');
-  if (String(next).length < 8) return err(res, 400, 'Mot de passe : 8 caractères minimum');
+  const bad = checkPassword(String(next), { email: u.email });
+  if (bad) return err(res, 400, bad);
   db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hashPassword(String(next)), u.id);
+  destroyOtherSessions(u.id, req.sessionToken);   // les autres appareils/sessions doivent se reconnecter
+  audit(req.user, 'password', 'users', u.id);
   res.json({ ok: true });
 });
 
@@ -588,6 +764,14 @@ api.get('/audit', (req, res) => {
 api.get('/dashboard', (req, res) => {
   const u = req.user;
   const one = (sql, ...p) => db.prepare(sql).get(...p);
+  if (req.query.view === 'overview') {
+    const overview = dashboardOverview(u, req.query);
+    if (!overview) return err(res, 400, 'Filtres du tableau de bord invalides');
+    if (u.role === 'admin') overview.backup_warnings = backupStatus().warnings;
+    overview.license = licenseSummary();
+    overview.announcements = dashboardAnnouncements(u);
+    return res.json(overview);
+  }
   const out = { role: u.role };
   if (['admin', 'directeur', 'secretaire', 'comptable'].includes(u.role)) {
     out.counts = {
@@ -605,8 +789,8 @@ api.get('/dashboard', (req, res) => {
     out.absences_week = one("SELECT COUNT(*) c FROM attendance WHERE date>=date(?, '-7 day') AND kind='absence'", today()).c;
     out.loans_open = one('SELECT COUNT(*) c FROM loans WHERE returned_on IS NULL').c;
     if (can(u, 'fee_plans', 'read')) {
-      const t = one(`SELECT COALESCE(SUM(i.amount-i.discount),0) billed, COALESCE(SUM((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id)),0) collected FROM invoices i WHERE i.cancelled=0`);
-      const od = one(`SELECT COUNT(*) n FROM invoices i WHERE i.cancelled=0 AND i.due_date<? AND (i.amount-i.discount) > COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id=i.id),0)+0.005`, today());
+      const t = one(`SELECT COALESCE(SUM(i.amount-i.discount),0) billed, COALESCE(SUM((SELECT SUM(p.amount) FROM valid_payments p WHERE p.invoice_id=i.id)),0) collected FROM invoices i WHERE i.cancelled=0`);
+      const od = one(`SELECT COUNT(*) n FROM invoices i WHERE i.cancelled=0 AND i.due_date<? AND (i.amount-i.discount) > COALESCE((SELECT SUM(p.amount) FROM valid_payments p WHERE p.invoice_id=i.id),0)+0.005`, today());
       out.finance = { billed: t.billed, collected: t.collected, outstanding: t.billed - t.collected, overdue: od.n };
     }
   }
@@ -617,10 +801,17 @@ api.get('/dashboard', (req, res) => {
   if (u.role === 'enseignant') {
     out.classes = db.prepare(`SELECT DISTINCT c.id, c.name FROM class_subjects cs JOIN classes c ON c.id=cs.class_id WHERE cs.teacher_id=? ORDER BY c.name`).all(u.ref_id);
   }
-  out.announcements = db.prepare(`SELECT id,title,body,created_on FROM announcements WHERE audience IN ('tous',?) ORDER BY created_on DESC, id DESC LIMIT 5`)
-    .all({ parent: 'parents', eleve: 'eleves', enseignant: 'enseignants' }[u.role] || 'personnel');
+  if (u.role === 'admin') out.backup_warnings = backupStatus().warnings;
+  out.license = licenseSummary();
+  out.announcements = dashboardAnnouncements(u);
   res.json(out);
 });
+
+function dashboardAnnouncements(user) {
+  const audience = { parent: 'parents', eleve: 'eleves', enseignant: 'enseignants' }[user.role] || 'personnel';
+  return db.prepare(`SELECT id,title,body,created_on FROM announcements WHERE audience IN ('tous',?)
+    ORDER BY created_on DESC, id DESC LIMIT 5`).all(audience);
+}
 
 registerTransport(api);
 registerSchoolLife(api);

@@ -196,6 +196,11 @@ export default function register(L, PAGES, NAV) {
   PAGES.accounting = async (root) => {
     root.append(h('h1', { class: 't' }, 'Comptabilité générale'), h('p', { class: 'muted' }, 'Plan comptable simplifié inspiré du CGNC : à faire valider par un expert-comptable. Les factures et paiements génèrent leurs écritures automatiquement.'));
     const period = () => { const f = h('input', { type: 'date' }), t = h('input', { type: 'date' }); return { f, t, q: () => { const p = new URLSearchParams(); if (f.value) p.set('from', f.value); if (t.value) p.set('to', t.value); return p.toString(); }, bar: h('div', { class: 'bar' }, h('span', { class: 'muted' }, 'Du'), f, h('span', { class: 'muted' }, 'au'), t) }; };
+    const lockBar = h('div', { class: 'bar' });
+    const loadLock = async () => { const l = await api('/accounting/lock'); const d = h('input', { type: 'date', value: l.date || '' });
+      lockBar.replaceChildren(h('span', { class: 'muted' }, l.date ? `Période verrouillée jusqu'au ${fdate(l.date)} inclus (aucune écriture ni annulation avant cette date).` : 'Aucun verrou : toutes les périodes sont modifiables.'), d,
+        h('button', { class: 'sec', onclick: async () => { try { await api('/accounting/lock', { method: 'PUT', body: { date: d.value || null } }); toast('Verrou mis à jour'); loadLock(); } catch (e) { toast(e.message, true); } } }, 'Verrouiller jusqu\'à cette date')); };
+    root.append(lockBar); await loadLock();
     await tabs(root, [
       ['Balance', async (b) => { const p = period(); const out = h('div'); const go = async () => { const r = await api(`/accounting/trial-balance?${p.q()}`);
         out.replaceChildren(table(['Compte', 'Intitulé', 'Débit', 'Crédit', 'Solde débiteur', 'Solde créditeur'], [...r.rows.map((x) => h('tr', {}, h('td', {}, x.code), h('td', {}, x.name), h('td', { class: 'right' }, money(x.debit)), h('td', { class: 'right' }, money(x.credit)), h('td', { class: 'right' }, x.balance_debit ? money(x.balance_debit) : ''), h('td', { class: 'right' }, x.balance_credit ? money(x.balance_credit) : ''))),
@@ -269,12 +274,49 @@ export default function register(L, PAGES, NAV) {
     root.append(h('div', { class: 'bar' }, file, enc), out);
   };
 
+  /* ---------------- Licence ---------------- */
+  PAGES.license = async (root) => {
+    root.append(h('h1', { class: 't' }, 'Licence'));
+    const box = h('div', { class: 'card' });
+    const ST = { off: 'Mode non restreint (développement)', trial: "Période d'évaluation", licensed: 'Licence permanente active', unlicensed: 'Évaluation terminée — lecture seule' };
+    const go = async () => {
+      const l = await api('/license');
+      const ta = h('textarea', { rows: 4, placeholder: "Collez ici la licence reçue de l'éditeur (ERPL1.…)", style: 'width:100%' });
+      box.replaceChildren(
+        h('p', {}, pill(ST[l.status] || l.status, l.status === 'licensed' || l.status === 'off' ? 'ok' : 'bad'), l.days_left != null && l.status === 'trial' ? ` ${l.days_left} jour(s) restant(s)` : ''),
+        l.license ? h('p', {}, `Client : ${l.license.customer} · N° ${l.license.license_id} · édition ${l.license.edition} · ${l.license.max_students ? l.license.max_students + ' élèves max.' : 'élèves illimités'}${l.license.support_until ? " · support jusqu'au " + fdate(l.license.support_until) : ''}`) : '',
+        h('p', { class: 'muted' }, "Licence permanente : aucun abonnement, aucune vérification en ligne. Sans licence, après l'évaluation, le logiciel passe en lecture seule : vos données restent consultables et sauvegardables."),
+        ta, h('button', { onclick: async () => { try { await api('/license', { method: 'PUT', body: { license: ta.value } }); toast('Licence enregistrée'); go(); } catch (e) { toast(e.message, true); } } }, 'Activer la licence'));
+    };
+    root.append(box); await go();
+  };
+
   /* ---------------- Sauvegardes ---------------- */
   PAGES.backups = async (root) => {
-    root.append(h('h1', { class: 't' }, 'Sauvegardes'), h('p', { class: 'muted' }, 'Une sauvegarde automatique est créée chaque jour (14 conservées). Conservez aussi des copies hors de cet ordinateur. Restauration : arrêter le serveur puis « npm run restore -- <fichier> ».'));
-    const box = h('div');
-    const go = async () => { const rows = await api('/backups'); box.replaceChildren(table(['Fichier', 'Date', 'Taille', ''], rows.map((b) => h('tr', {}, h('td', {}, b.name), h('td', {}, b.at.replace('T', ' ').slice(0, 16)), h('td', {}, `${(b.size / 1024 / 1024).toFixed(2)} Mo`), h('td', {}, h('a', { href: `/api/backups/${b.name}` }, 'Télécharger'))))), rows.length ? '' : h('p', { class: 'muted' }, 'Aucune sauvegarde.')); };
-    root.append(h('div', { class: 'bar' }, h('button', { onclick: async () => { try { await api('/backups', { method: 'POST' }); toast('Sauvegarde créée'); go(); } catch (e) { toast(e.message, true); } } }, 'Sauvegarder maintenant')), box); await go();
+    root.append(h('h1', { class: 't' }, 'Sauvegardes'), h('p', { class: 'muted' }, 'Sauvegarde automatique quotidienne ; les copies « avant migration » et « manuelles » ont leur propre durée de conservation. Une copie sur un AUTRE disque (clé USB, NAS, dossier synchronisé) est indispensable : un seul disque en panne détruirait la base et ses sauvegardes.'));
+    const status = h('div'), box = h('div');
+    const KIND = { auto: 'automatique', manuel: 'manuelle', 'avant-migration': 'avant mise à jour' };
+    const mb = (n) => `${(n / 1024 / 1024).toFixed(2)} Mo`;
+    const restore = (b) => {
+      const pw = h('input', { type: 'password', autocomplete: 'current-password' }), cf = h('input', { placeholder: 'RESTAURER' });
+      modal(`Restaurer ${b.name}`, [h('div', { class: 'err' }, 'Les données actuelles seront REMPLACÉES par cette sauvegarde (une copie de l\'état actuel est conservée automatiquement). Le service redémarre.'),
+        h('label', {}, 'Votre mot de passe'), pw, h('label', {}, 'Tapez RESTAURER pour confirmer'), cf], async () => {
+        await api(`/backups/${encodeURIComponent(b.name)}/restore`, { method: 'POST', body: { password: pw.value, confirm: cf.value } });
+        toast('Restauration programmée : redémarrage du service…');
+        setTimeout(() => location.reload(), 6000);
+      }, 'Restaurer');
+    };
+    const go = async () => {
+      const [st, rows] = await Promise.all([api('/backups/status'), api('/backups')]);
+      const dir = h('input', { value: st.copy_dir || '', placeholder: 'Ex. D:\\Sauvegardes-ERP ou lecteur réseau', style: 'min-width:320px' });
+      status.replaceChildren(
+        ...(st.warnings || []).map((w) => h('div', { class: 'err' }, w)),
+        h('div', { class: 'bar' }, h('span', { class: 'muted' }, 'Copie hors de ce disque :'), dir,
+          h('button', { class: 'sec', onclick: async () => { try { await api('/backups/settings', { method: 'PUT', body: { copy_dir: dir.value } }); toast('Dossier enregistré'); go(); } catch (e) { toast(e.message, true); } } }, 'Enregistrer')));
+      box.replaceChildren(table(['Fichier', 'Type', 'Date', 'Taille', ''], rows.map((b) => h('tr', {}, h('td', {}, b.name), h('td', {}, KIND[b.kind] || b.kind || ''), h('td', {}, b.at.replace('T', ' ').slice(0, 16)), h('td', {}, mb(b.size)),
+        h('td', { class: 'right nowrap' }, h('a', { href: `/api/backups/${encodeURIComponent(b.name)}` }, 'Télécharger'), ' ', h('button', { class: 'bad sm', onclick: () => restore(b) }, 'Restaurer'))))), rows.length ? '' : h('p', { class: 'muted' }, 'Aucune sauvegarde.'));
+    };
+    root.append(status, h('div', { class: 'bar' }, h('button', { onclick: async () => { try { await api('/backups', { method: 'POST' }); toast('Sauvegarde créée'); go(); } catch (e) { toast(e.message, true); } } }, 'Sauvegarder maintenant')), box); await go();
   };
 
   /* ---------------- navigation ---------------- */
@@ -283,5 +325,5 @@ export default function register(L, PAGES, NAV) {
     ['transport', 'Transport', ['admin', 'directeur', 'secretaire', 'comptable', 'parent', 'eleve']], ['discipline', 'Discipline', ['admin', 'directeur', 'secretaire', 'enseignant', 'parent', 'eleve']],
     ['elearning', 'E-learning', ALL], ['meetings', 'Visioconférence', ALL], ['messaging', 'Messagerie', ['admin', 'directeur', 'secretaire', 'comptable']],
     ['accounting', 'Comptabilité', ['admin', 'directeur', 'comptable']], ['documents', 'Documents', ['admin', 'directeur', 'secretaire', 'parent']],
-    ['import', 'Import Massar', ['admin', 'directeur', 'secretaire']], ['backups', 'Sauvegardes', ['admin']]);
+    ['import', 'Import Massar', ['admin', 'directeur', 'secretaire']], ['backups', 'Sauvegardes', ['admin']], ['license', 'Licence', ['admin']]);
 }

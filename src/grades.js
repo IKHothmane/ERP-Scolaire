@@ -23,6 +23,17 @@ export function classSubjects(classId) {
     WHERE cs.class_id=? ORDER BY s.name`).all(classId);
 }
 
+const addDays = (iso, n) => new Date(Date.parse(iso) + n * 86400000).toISOString().slice(0, 10);
+
+/** Bornes [début, fin] (incluses) d'une période : semestre 1, 2 ou année (0). Début du S2 = year.sem2_start, sinon milieu de l'année. */
+export function periodRange(year, semester) {
+  if (!year?.start_date || !year?.end_date) return null;
+  const mid = year.sem2_start || addDays(year.start_date, Math.round((Date.parse(year.end_date) - Date.parse(year.start_date)) / 86400000 / 2));
+  if (semester === 1) return [year.start_date, addDays(mid, -1)];
+  if (semester === 2) return [mid, year.end_date];
+  return [year.start_date, year.end_date];
+}
+
 function semesterAverages(classId, semester) {
   // per student & subject weighted average, normalised to /20; absent grades ignored
   const rows = db.prepare(`
@@ -41,8 +52,9 @@ function semesterAverages(classId, semester) {
 /** semester: 1, 2 or 0 (annual = mean of the two semesters). */
 export function classResults(classId, semester) {
   const subjects = classSubjects(classId);
-  const students = db.prepare(`SELECT id, first_name, last_name, massar FROM students
-    WHERE class_id=? AND status='inscrit' ORDER BY last_name, first_name`).all(classId);
+  // effectif = élèves inscrits dans cette classe CETTE année-là (historique conservé après un passage de classe)
+  const students = db.prepare(`SELECT s.id, s.first_name, s.last_name, s.massar FROM students s JOIN enrollments e ON e.student_id=s.id
+    WHERE e.class_id=? AND e.status='inscrit' ORDER BY s.last_name, s.first_name`).all(classId);
   const sems = semester === 0 ? [1, 2] : [semester];
   const per = sems.map((s) => semesterAverages(classId, s));
 
@@ -89,19 +101,24 @@ export function classResults(classId, semester) {
   };
 }
 
-export function bulletin(studentId, semester) {
-  const st = db.prepare(`SELECT s.*, c.name AS class_name, c.track, c.level_id, l.name AS level_name, l.cycle, y.label AS year
-    FROM students s LEFT JOIN classes c ON c.id=s.class_id LEFT JOIN levels l ON l.id=c.level_id
-    LEFT JOIN years y ON y.id=c.year_id WHERE s.id=?`).get(studentId);
+/** yearId facultatif : bulletin d'une année passée (classe de cette année-là) ; sans lui, la classe courante de l'élève. */
+export function bulletin(studentId, semester, yearId = null) {
+  const st = db.prepare(`SELECT s.id, s.massar, s.first_name, s.last_name, s.birth_date, s.gender, COALESCE(e.class_id, s.class_id) AS class_id, c.name AS class_name, c.track, c.level_id, l.name AS level_name, l.cycle,
+      y.label AS year, y.start_date AS y_start, y.end_date AS y_end, y.sem2_start AS y_sem2
+    FROM students s LEFT JOIN enrollments e ON e.student_id=s.id AND e.year_id=?
+    LEFT JOIN classes c ON c.id=COALESCE(e.class_id, s.class_id) LEFT JOIN levels l ON l.id=c.level_id
+    LEFT JOIN years y ON y.id=c.year_id WHERE s.id=?`).get(yearId ?? -1, studentId);
   if (!st || !st.class_id) return null;
   const res = classResults(st.class_id, semester);
   const me = res.students.find((x) => x.id === studentId);
   if (!me) return null;
+  // seules les absences de la période du bulletin (et de l'année scolaire de la classe) sont comptées
+  const range = periodRange({ start_date: st.y_start, end_date: st.y_end, sem2_start: st.y_sem2 }, semester);
   const abs = db.prepare(`SELECT
       SUM(CASE WHEN kind='absence' THEN 1 ELSE 0 END) AS absences,
       SUM(CASE WHEN kind='absence' AND justified=1 THEN 1 ELSE 0 END) AS justified,
       SUM(CASE WHEN kind='retard' THEN 1 ELSE 0 END) AS retards
-    FROM attendance WHERE student_id=?`).get(studentId);
+    FROM attendance WHERE student_id=? ${range ? 'AND date>=? AND date<=?' : ''}`).get(studentId, ...(range || []));
   const lines = res.subjects.map((s) => ({
     subject: s.name, subject_ar: s.name_ar, coef: s.coef, teacher: s.teacher,
     average: me.avgs[s.subject_id], class_average: res.classAvg[s.subject_id],

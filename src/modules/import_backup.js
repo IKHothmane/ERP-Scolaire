@@ -2,7 +2,10 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, tx, dataDir } from '../db.js';
-import { can, audit } from '../auth.js';
+import { can, audit, verifyPassword } from '../auth.js';
+import { makeBackup, listBackups, backupDir, backupStatus, isBackupName } from '../backup.js';
+import { verifyDatabaseFile, pendingFile } from '../backup-core.js';
+import { setSetting } from '../settings.js';
 import { err, isDate } from '../core.js';
 
 /* ============ Import CSV (export Massar / tableur) ============ */
@@ -81,26 +84,8 @@ function analyse(text) {
   return { rows: out, columns: Object.fromEntries(Object.entries(idx).map(([k, v]) => [k, rows[0][v]])) };
 }
 
-/* ============ Sauvegardes ============ */
-export const backupDir = path.join(dataDir, 'backups');
-export function makeBackup(tag = 'auto') {
-  fs.mkdirSync(backupDir, { recursive: true });
-  const stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
-  const file = path.join(backupDir, `backup-${stamp}-${tag}.sqlite`);
-  if (fs.existsSync(file)) fs.unlinkSync(file);
-  db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
-  pruneBackups();
-  return file;
-}
-function pruneBackups(keep = 14) {
-  const files = fs.readdirSync(backupDir).filter((f) => f.startsWith('backup-') && f.endsWith('.sqlite')).sort();
-  for (const f of files.slice(0, Math.max(0, files.length - keep))) fs.unlinkSync(path.join(backupDir, f));
-}
-export function listBackups() {
-  if (!fs.existsSync(backupDir)) return [];
-  return fs.readdirSync(backupDir).filter((f) => /^backup-[\w-]+\.sqlite$/.test(f)).sort().reverse()
-    .map((f) => ({ name: f, size: fs.statSync(path.join(backupDir, f)).size, at: fs.statSync(path.join(backupDir, f)).mtime.toISOString() }));
-}
+/* ============ Sauvegardes : voir src/backup.js ============ */
+export { makeBackup, listBackups, backupDir } from '../backup.js';
 
 export function registerImportBackup(api) {
   const bigJson = express.json({ limit: '6mb' });
@@ -141,18 +126,42 @@ export function registerImportBackup(api) {
   });
 
   /* sauvegardes (admin) */
-  api.get('/backups', (req, res) => { if (req.user.role !== 'admin') return err(res, 403, 'Accès refusé'); res.json(listBackups()); });
+  const adminOnly = (req, res) => { if (req.user.role !== 'admin') { err(res, 403, 'Accès refusé'); return false; } return true; };
+  api.get('/backups', (req, res) => { if (adminOnly(req, res)) res.json(listBackups()); });
+  api.get('/backups/status', (req, res) => { if (adminOnly(req, res)) res.json(backupStatus()); });
+  api.put('/backups/settings', (req, res) => {
+    if (!adminOnly(req, res)) return;
+    const dir = String(req.body?.copy_dir ?? '').trim();
+    if (dir && (dir.length > 300 || /[\0<>|"*?]/.test(dir))) return err(res, 400, 'Chemin invalide');
+    setSetting('backup_copy_dir', dir || null);
+    audit(req.user, 'backup-settings', null, null, { copy_dir: dir || null });
+    res.json({ ok: true, ...backupStatus() });
+  });
   api.post('/backups', (req, res) => {
-    if (req.user.role !== 'admin') return err(res, 403, 'Accès refusé');
+    if (!adminOnly(req, res)) return;
     try { const f = makeBackup('manuel'); audit(req.user, 'backup', null, null, { file: path.basename(f) }); res.status(201).json({ name: path.basename(f) }); } catch (e) { err(res, 500, 'Sauvegarde impossible : ' + e.message); }
   });
   api.get('/backups/:name', (req, res) => {
-    if (req.user.role !== 'admin') return err(res, 403, 'Accès refusé');
+    if (!adminOnly(req, res)) return;
     const name = req.params.name;
-    if (!/^backup-[\w-]+\.sqlite$/.test(name)) return err(res, 400, 'Nom invalide');
+    if (!isBackupName(name)) return err(res, 400, 'Nom invalide');
     const p = path.join(backupDir, name);
     if (!fs.existsSync(p)) return err(res, 404, 'Introuvable');
     audit(req.user, 'backup-download', null, null, { file: name });
     res.download(p, name);
+  });
+  /** Restauration : demandée ici, appliquée au redémarrage du service (le serveur s'arrête avec le code 75 ; le lanceur le relance). */
+  api.post('/backups/:name/restore', (req, res) => {
+    if (!adminOnly(req, res)) return;
+    const name = req.params.name;
+    if (!isBackupName(name) || !fs.existsSync(path.join(backupDir, name))) return err(res, 404, 'Sauvegarde introuvable');
+    if (req.body?.confirm !== 'RESTAURER') return err(res, 400, 'Confirmation requise : saisissez RESTAURER');
+    const u = db.prepare('SELECT password_hash FROM users WHERE id=?').get(req.user.id);
+    if (!verifyPassword(String(req.body?.password || ''), u.password_hash)) return err(res, 400, 'Mot de passe incorrect');
+    try { verifyDatabaseFile(path.join(backupDir, name)); } catch (e) { return err(res, 400, 'Sauvegarde inutilisable : ' + e.message); }
+    fs.writeFileSync(pendingFile(dataDir), JSON.stringify({ file: name, by: req.user.id, at: new Date().toISOString() }));
+    audit(req.user, 'backup-restore-requested', null, null, { file: name });
+    res.json({ ok: true, restarting: true, message: 'Restauration programmée : le service redémarre.' });
+    setTimeout(() => process.exit(75), 400);
   });
 }
