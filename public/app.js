@@ -1,5 +1,9 @@
 import { workspace } from './workspace.js';
 import { renderDashboard } from './dashboard.js';
+import { renderStudents } from './students.js';
+import { renderParents } from './parents.js';
+import { renderTeachers } from './teachers.js';
+import { renderStaff } from './staff.js';
 /* ERP Scolaire - interface (vanilla JS, DOM sans innerHTML : pas d'injection possible) */
 const $app = document.getElementById('app');
 let ME = null;
@@ -288,46 +292,13 @@ PAGES.dashboard = async (root) => {
   await renderDashboard(root, { h, api, t, lang: LANG, user: ME, year: year.value, allowed: view.allowed, cycleNames: CYCLE, refresh: route });
 };
 
-PAGES.students = async (root, initialSearch) => {
-  const cfg = {
-    title: 'Élèves', endpoint: 'students', search: true, write: ['admin', 'directeur', 'secretaire'],
-    filters: [{ k: 'class_id', label: 'Toutes les classes', load: loaders.classes }],
-    cols: [{ k: 'massar', label: 'Code Massar' }, { k: 'last_name', label: 'Nom' }, { k: 'first_name', label: 'Prénom' }, { k: 'class_id', label: 'Classe', lookup: 'classes' },
-      { k: 'gender', label: 'Sexe' }, { k: 'birth_date', label: 'Naissance', fmt: fdate }, { k: 'status', label: 'Statut', fmt: (v) => pill(v, v === 'inscrit' ? 'ok' : 'mut') }],
-    fields: [F.text('first_name', 'Prénom', true), F.text('last_name', 'Nom', true), F.text('first_name_ar', 'الاسم الشخصي'), F.text('last_name_ar', 'الاسم العائلي'), F.text('massar', 'Code Massar'),
-      F.enum('gender', 'Sexe', [['M', 'Masculin'], ['F', 'Féminin']]), F.date('birth_date', 'Date de naissance'), F.text('birth_place', 'Lieu de naissance'), F.sel('class_id', 'Classe', loaders.classes),
-      F.enum('status', 'Statut', [['preinscrit', 'Pré-inscrit'], ['inscrit', 'Inscrit'], ['radie', 'Radié'], ['diplome', 'Diplômé']], false), F.date('enrolled_on', 'Date d\'inscription'), F.text('address', 'Adresse', false, true)],
-    actions: [{ label: 'Dossier', run: async (r) => {
-      const s = await api(`/students/${r.id}/full`);
-      const att = await api(`/attendance?student_id=${r.id}`);
-      const inv = can('admin', 'directeur', 'secretaire', 'comptable') ? await api(`/invoices?student_id=${r.id}`) : [];
-      const due = inv.reduce((a, i) => a + i.balance, 0);
-      modal(`${s.last_name} ${s.first_name}`, [
-        h('p', {}, `Classe : ${s.class_name || '—'} (${s.level_name || ''}) · Massar : ${s.massar || '—'} · Né(e) le ${fdate(s.birth_date)} à ${s.birth_place || '—'}`),
-        h('h4', {}, 'Parents / tuteurs'), ...(s.parents.length ? s.parents.map((p) => h('p', {}, `${p.last_name} ${p.first_name} (${p.relation}) — ${p.phone || ''} — ${p.job || ''}`)) : [h('p', { class: 'muted' }, 'Aucun parent lié')]),
-        h('h4', {}, 'Assiduité'), h('p', {}, `${att.filter((a) => a.kind === 'absence').length} absence(s), ${att.filter((a) => a.kind === 'retard').length} retard(s)`),
-        inv.length ? h('div', {}, h('h4', {}, 'Finances'), h('p', {}, `Reste à payer : `, h('b', {}, money(due)))) : '',
-      ].filter(Boolean));
-    } }],
-  };
-  await listPage(cfg)(root, initialSearch);
-};
+PAGES.students = (root, initialSearch) => renderStudents(root, initialSearch, { h, api, can, user: ME, fdate, pill, toast, money, lang: () => LANG });
 
-PAGES.parents = listPage({ title: 'Parents', endpoint: 'parents', search: true, write: ['admin', 'directeur', 'secretaire'],
-  cols: [{ k: 'last_name', label: 'Nom' }, { k: 'first_name', label: 'Prénom' }, { k: 'cin', label: 'CIN' }, { k: 'phone', label: 'Téléphone' }, { k: 'email', label: 'E-mail' }, { k: 'job', label: 'Profession' }],
-  fields: [F.text('first_name', 'Prénom', true), F.text('last_name', 'Nom', true), F.text('cin', 'CIN'), F.text('phone', 'Téléphone'), F.text('email', 'E-mail'), F.text('job', 'Profession'), F.text('address', 'Adresse', false, true)],
-  actions: [{ label: 'Lier un élève', run: async (r) => {
-    const f = await buildForm([F.sel('student_id', 'Élève', loaders.students, true), F.enum('relation', 'Lien', [['parent', 'Parent'], ['pere', 'Père'], ['mere', 'Mère'], ['tuteur', 'Tuteur']], true)], { relation: 'parent' });
-    modal('Lier ' + r.last_name, f.nodes, async () => { const v = f.values(); await api(`/students/${v.student_id}/parents`, { method: 'POST', body: { parent_id: r.id, relation: v.relation } }); });
-  } }] });
+PAGES.parents = (root, arg) => renderParents(root, arg, { h, api, can, user: ME, fdate, pill, toast, money, lang: () => LANG });
 
-PAGES.teachers = listPage({ title: 'Enseignants', endpoint: 'teachers', search: true, write: ['admin', 'directeur'],
-  cols: [{ k: 'last_name', label: 'Nom' }, { k: 'first_name', label: 'Prénom' }, { k: 'subject_id', label: 'Matière', lookup: 'subjects' }, { k: 'phone', label: 'Téléphone' }, { k: 'email', label: 'E-mail' }, { k: 'hire_date', label: 'Embauche', fmt: fdate }],
-  fields: [F.text('first_name', 'Prénom', true), F.text('last_name', 'Nom', true), F.text('cin', 'CIN'), F.text('phone', 'Téléphone'), F.text('email', 'E-mail'), F.sel('subject_id', 'Matière', loaders.subjects), F.date('hire_date', 'Date d\'embauche')] });
+PAGES.teachers = (root, arg) => renderTeachers(root, arg, { h, api, can, user: ME, fdate, pill, toast, lang: () => LANG });
 
-PAGES.staff = listPage({ title: 'Personnel', endpoint: 'staff', search: true, write: ['admin', 'directeur'],
-  cols: [{ k: 'last_name', label: 'Nom' }, { k: 'first_name', label: 'Prénom' }, { k: 'position', label: 'Fonction' }, { k: 'phone', label: 'Téléphone' }, { k: 'email', label: 'E-mail' }],
-  fields: [F.text('first_name', 'Prénom', true), F.text('last_name', 'Nom', true), F.text('cin', 'CIN'), F.text('position', 'Fonction'), F.text('phone', 'Téléphone'), F.text('email', 'E-mail'), F.date('hire_date', 'Date d\'embauche')] });
+PAGES.staff = (root, arg) => renderStaff(root, arg, { h, api, can, user: ME, fdate, pill, toast, lang: () => LANG });
 
 PAGES.classes = listPage({ title: 'Classes', endpoint: 'classes', write: ['admin', 'directeur', 'secretaire'],
   cols: [{ k: 'name', label: 'Classe' }, { k: 'level_id', label: 'Niveau', lookup: 'levels' }, { k: 'track', label: 'Filière' }, { k: 'main_teacher_id', label: 'Prof. principal', lookup: 'teachers' }, { k: 'room', label: 'Salle' }, { k: 'capacity', label: 'Capacité' }],
