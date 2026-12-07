@@ -17,6 +17,7 @@ import { registerFinance } from './modules/finance.js';
 import { registerTransport, registerTransportPublic } from './modules/transport.js';
 import { registerSchoolLife } from './modules/school_life.js';
 import { registerDemo } from './modules/demo.js';
+import { DEMO } from './mode.js';
 import { registerAdmissions, registerAdmissionsPublic } from './modules/admissions.js';
 import { registerUsers, accessGate, PROFILES } from './modules/users.js';
 import { registerEstablishment, moduleGate, checkYear } from './modules/establishment.js';
@@ -59,7 +60,7 @@ const byAccount = makeLimiter({ max: 25, windowMs: WINDOW });  // même compte, 
 const byIp = makeLimiter({ max: 30, windowMs: WINDOW });       // même IP, comptes variés
 
 /* ---------- auth ---------- */
-// Connexion automatique : UNIQUEMENT pour le développement (ERP_DEV=1), serveur lié à la boucle locale et requête venant de la boucle locale.
+// Connexion automatique : UNIQUEMENT en développement (ERP_DEV=1) ou en démonstration (données fictives), serveur lié à la boucle locale et requête venant de la boucle locale.
 const LOCAL_BIND = ['127.0.0.1', 'localhost', '::1'].includes(process.env.HOST || '127.0.0.1');
 const DEV_EMAIL = process.env.ERP_DEV === '1' ? (process.env.DEV_AUTOLOGIN || 'admin@ecole.local') : '';
 const isLoopback = (req) => ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
@@ -68,8 +69,9 @@ api.use((req, res, next) => {
   const token = parseCookies(req.headers.cookie)[COOKIE];
   req.user = userFromToken(token);
   req.sessionToken = token;
-  if (!req.user && DEV_EMAIL && LOCAL_BIND && isLoopback(req) && req.path !== '/auth/login' && req.path !== '/auth/logout' && req.query.manual !== '1') {
-    const u = db.prepare('SELECT id FROM users WHERE email=? AND active=1').get(DEV_EMAIL);
+  if (!req.user && (DEV_EMAIL || DEMO) && LOCAL_BIND && isLoopback(req) && req.path !== '/auth/login' && req.path !== '/auth/logout' && req.query.manual !== '1') {
+    const u = DEMO ? db.prepare("SELECT id FROM users WHERE role='admin' AND active=1 ORDER BY id LIMIT 1").get()
+      : db.prepare('SELECT id FROM users WHERE email=? AND active=1').get(DEV_EMAIL);
     if (u) { const t = createSession(u.id, req.headers['user-agent']); setSessionCookie(res, t); req.user = userFromToken(t); }
   }
   next();

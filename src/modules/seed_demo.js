@@ -41,6 +41,16 @@ export function seedDemoExtras() {
         for (const q of all('SELECT quiz_id AS id, SUM(points) AS max FROM quiz_questions WHERE quiz_id IN (SELECT id FROM quizzes WHERE course_id=?) GROUP BY quiz_id', course.id)) run('INSERT INTO quiz_attempts(quiz_id,student_id,score,max_score) VALUES (?,?,?,?)', q.id, s.id, Math.round(q.max * (1 + (i % 4)) / 4), q.max);
       });
     }
+    // Historique d'exemple : statuts SIMULÉS (rien n'a été envoyé).
+    all('SELECT p.id, p.first_name, p.last_name, p.phone, sp.student_id FROM parents p JOIN student_parents sp ON sp.parent_id=p.id GROUP BY p.id ORDER BY p.id DESC LIMIT 12').forEach((p, i) => {
+      const [status, state] = [['sent', null], ['sent', 'delivered'], ['sent', 'read'], ['failed', null]][i % 4];
+      run("INSERT INTO messages(channel,parent_id,student_id,phone,body,status,state,provider,recipient,simulated,error) VALUES (?,?,?,?,?,?,?,'demo',?,1,?)",
+        i % 3 ? 'whatsapp' : 'sms', p.id, p.student_id, p.phone || '—', `Bonjour ${p.first_name} ${p.last_name}, le bulletin est disponible (exemple fictif).`, status, state, `${p.last_name} ${p.first_name}`, status === 'failed' ? 'Échec simulé' : null);
+    });
+    for (const u of all("SELECT id, name, ref_id FROM users WHERE role='parent' ORDER BY id LIMIT 3")) {
+      run("INSERT INTO messages(channel,parent_id,phone,body,subject,status,state,provider,recipient,user_id) VALUES ('interne',?,'compte',?,?,'sent','delivered','interne',?,?)",
+        u.ref_id, 'Bienvenue sur votre espace parent (message de démonstration).', 'Bienvenue', u.name, u.id);
+    }
     // Messages préparés en file d'attente : aucun envoi réel en démonstration.
     all('SELECT p.id, p.first_name, p.last_name, p.phone, sp.student_id FROM parents p JOIN student_parents sp ON sp.parent_id=p.id GROUP BY p.id LIMIT 15').forEach((p) => {
       run("INSERT INTO messages(channel,parent_id,student_id,phone,body,status,provider) VALUES ('whatsapp',?,?,?,?,'queued','outbox')", p.id, p.student_id, p.phone || '—', `Bonjour ${p.first_name} ${p.last_name}, réunion parents-professeurs prévue prochainement (message de démonstration).`);

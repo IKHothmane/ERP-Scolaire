@@ -705,6 +705,37 @@ export const MIGRATIONS = [
       student_id INTEGER REFERENCES students(id) ON DELETE SET NULL, decided_at TEXT, created_by INTEGER,
       created_at TEXT NOT NULL DEFAULT (datetime('now')))`);
   } },
+  { version: 25, name: 'messagerie : e-mail, notification interne, programmation et pièces jointes', fkOff: true, up(d) {
+    // Élargit la contrainte de canal en recopiant la table à l'identique (aucune ligne perdue).
+    const { sql } = d.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='messages'").get();
+    const widened = sql.replace(/CHECK \(channel IN \('sms','whatsapp'\)\)/, "CHECK (channel IN ('sms','whatsapp','email','interne'))").replace(/\bmessages\b/, 'messages_new');
+    if (!widened.includes("'interne'")) throw new Error('structure de la table messages inattendue');
+    const extra = d.prepare("SELECT sql FROM sqlite_master WHERE type IN ('index','trigger') AND tbl_name='messages' AND sql IS NOT NULL").all();
+    d.exec(widened);
+    d.exec('INSERT INTO messages_new SELECT * FROM messages; DROP TABLE messages; ALTER TABLE messages_new RENAME TO messages');
+    for (const x of extra) d.exec(x.sql);
+    d.exec(`
+      ALTER TABLE messages ADD COLUMN scheduled_at TEXT;
+      ALTER TABLE messages ADD COLUMN user_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
+      ALTER TABLE messages ADD COLUMN subject TEXT;
+      ALTER TABLE messages ADD COLUMN simulated INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE messages ADD COLUMN file_id INTEGER;
+      CREATE TABLE message_files (id INTEGER PRIMARY KEY, name TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, created_by INTEGER);
+      CREATE TABLE message_optouts (parent_id INTEGER NOT NULL REFERENCES parents(id) ON DELETE CASCADE, channel TEXT NOT NULL, PRIMARY KEY (parent_id, channel));
+      ALTER TABLE message_templates ADD COLUMN category TEXT;
+      UPDATE message_templates SET category=CASE key WHEN 'absence' THEN 'absence' WHEN 'retard' THEN 'retard' WHEN 'impaye' THEN 'paiement'
+        WHEN 'echeance' THEN 'paiement' WHEN 'bulletin' THEN 'bulletin' WHEN 'reunion' THEN 'evenement' WHEN 'convocation' THEN 'evenement' END;
+      INSERT INTO message_templates(key,category,name,lang,body) VALUES
+        ('rendezvous','evenement','Rappel de rendez-vous','fr','Bonjour {parent}, rappel : rendez-vous le {date} au sujet de {eleve}. — {ecole}'),
+        ('rendezvous','evenement','Rappel de rendez-vous','ar','مرحبا {parent}، تذكير بالموعد يوم {date} بخصوص {eleve}. — {ecole}'),
+        ('reinscription','inscription','Réinscription','fr','Bonjour {parent}, les réinscriptions de {eleve} sont ouvertes. Merci de contacter l''administration. — {ecole}'),
+        ('reinscription','inscription','Réinscription','ar','مرحبا {parent}، فتح باب إعادة تسجيل {eleve}. — {ecole}'),
+        ('anniversaire','evenement','Anniversaire','fr','Joyeux anniversaire {eleve} ! — {ecole}'),
+        ('anniversaire','evenement','Anniversaire','ar','عيد ميلاد سعيد {eleve}! — {ecole}'),
+        ('urgence','urgence','Urgence','fr','Bonjour {parent}, message urgent concernant {eleve} : merci de contacter l''école. — {ecole}'),
+        ('urgence','urgence','Urgence','ar','مرحبا {parent}، رسالة مستعجلة بخصوص {eleve}: المرجو الاتصال بالمؤسسة. — {ecole}');
+    `);
+  } },
 ];
 
 export function migrate() {

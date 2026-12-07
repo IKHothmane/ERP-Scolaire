@@ -118,7 +118,7 @@ export default function register(L, PAGES, NAV) {
   NAV.push(
     ['admissions', 'Admissions', ['admin', 'directeur', 'secretaire']],
     ['transport', 'Transport', ['admin', 'directeur', 'secretaire', 'comptable', 'parent', 'eleve']], ['discipline', 'Discipline', ['admin', 'directeur', 'secretaire', 'enseignant', 'parent', 'eleve']],
-    ['elearning', 'E-learning', ALL], ['meetings', 'Visioconférence', ALL], ['messaging', 'Messagerie', ['admin', 'directeur', 'secretaire', 'comptable']],
+    ['elearning', 'E-learning', ALL], ['meetings', 'Visioconférence', ALL], ['messaging', 'Messagerie', ALL],
     ['accounting', 'Comptabilité', ['admin', 'directeur', 'comptable']], ['documents', 'Documents', ['admin', 'directeur', 'secretaire', 'comptable', 'parent', 'eleve']],
     ['import', 'Import Massar', ['admin', 'directeur', 'secretaire']], ['backups', 'Sauvegardes', ['admin']], ['license', 'Licence', ['admin']]);
 }

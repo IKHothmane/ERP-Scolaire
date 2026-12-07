@@ -48,16 +48,36 @@ const TEMPLATES = {
   reunion: 'Bonjour {parent}, vous êtes invité(e) à la réunion parents-enseignants. Détails sur le portail. — {ecole}',
 };
 
-async function queue({ channel, parent, student, body, user, category = null, invoiceId = null, recipient = null }) {
+const CHANNELS = ['sms', 'whatsapp', 'email', 'interne'];
+const validEmail = (v) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(v || '').trim()) ? String(v).trim() : null);
+const optedOut = (parentId, channel) => !!(parentId && db.prepare('SELECT 1 FROM message_optouts WHERE parent_id=? AND channel=?').get(parentId, channel));
+const contactOf = (channel, r) => (channel === 'email' ? validEmail(r.email) : channel === 'interne' ? r.user_id || null : normalizePhone(r.phone));
+const json = (key) => { try { return JSON.parse(getSetting(key, '{}')) || {}; } catch { return {}; } };
+const preferences = () => ({ sender: '', from: '08:00', to: '19:00', ...json('messaging_settings') });
+const inHours = (time) => { const p = preferences(); return time >= p.from && time <= p.to; };
+const localNow = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+
+function record(m) {
+  const keys = Object.keys(m);
+  return Number(db.prepare(`INSERT INTO messages(${keys}) VALUES (${keys.map(() => '?')})`).run(...keys.map((k) => m[k] ?? null)).lastInsertRowid);
+}
+
+async function queue({ channel, parent, student, body, user, category = null, invoiceId = null, recipient = null, subject = null, fileId = null }) {
+  const base = { channel, parent_id: parent.id, student_id: student?.id ?? null, body, created_by: user.id, category, invoice_id: invoiceId, recipient, subject, file_id: fileId };
+  if (channel === 'email' || channel === 'interne') {
+    const userId = channel === 'interne' ? parent.user_id ?? db.prepare("SELECT id FROM users WHERE role='parent' AND ref_id=? AND active=1").get(parent.id ?? -1)?.id : null;
+    const contact = channel === 'email' ? validEmail(parent.email ?? db.prepare('SELECT email FROM parents WHERE id=?').get(parent.id ?? -1)?.email) : userId && 'compte';
+    if (!contact) { record({ ...base, phone: '—', status: 'failed', provider: 'manuel', error: channel === 'email' ? 'Adresse e-mail absente' : 'Aucun compte utilisateur' }); return 'failed'; }
+    if (channel === 'email') { record({ ...base, phone: contact, status: 'queued', provider: 'manuel' }); return 'queued'; }
+    record({ ...base, phone: contact, user_id: userId, status: 'sent', state: 'delivered', provider: 'interne' });
+    return 'sent';
+  }
   const phone = normalizePhone(parent.phone);
   if (!phone) {
-    db.prepare("INSERT INTO messages(channel,parent_id,student_id,phone,body,status,provider,error,created_by,category,invoice_id,recipient) VALUES (?,?,?,?,?, 'failed', ?, ?, ?, ?, ?, ?)")
-      .run(channel, parent.id, student?.id ?? null, String(parent.phone || '—'), body, PROVIDER, 'Numéro invalide', user.id, category, invoiceId, recipient);
+    record({ ...base, phone: String(parent.phone || '—'), status: 'failed', provider: PROVIDER, error: 'Numéro invalide' });
     return 'failed';
   }
-  const ins = db.prepare("INSERT INTO messages(channel,parent_id,student_id,phone,body,status,provider,created_by,category,invoice_id,recipient) VALUES (?,?,?,?,?, 'queued', ?, ?, ?, ?, ?)")
-    .run(channel, parent.id, student?.id ?? null, phone, body, PROVIDER, user.id, category, invoiceId, recipient);
-  const id = Number(ins.lastInsertRowid);
+  const id = record({ ...base, phone, status: 'queued', provider: PROVIDER });
   if (PROVIDER === 'outbox') return 'queued';
   try {
     const ref = await deliver(channel, phone, body);
@@ -69,7 +89,7 @@ async function queue({ channel, parent, student, body, user, category = null, in
   }
 }
 
-const school = () => db.prepare('SELECT name FROM school WHERE id=1').get()?.name || 'École';
+const school = () => preferences().sender || db.prepare('SELECT name FROM school WHERE id=1').get()?.name || 'École';
 
 /** Prévient les parents d'élèves absents (une seule fois par élève et par jour). Retourne le nombre de messages préparés. */
 export function notifyAbsences(studentIds, date, channels, user) {
@@ -156,15 +176,21 @@ export async function sendInvoiceNotice(inv, channel, user) {
 const twilioAuth = () => 'Basic ' + Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString('base64');
 
 /* Automatisations : désactivées par défaut ; chaque événement n'est notifié qu'une fois (message_dedup). */
-const AUTOMATIONS = { absence: 1, retard: 1, impaye: 7, echeance: 3, bulletin: 7 };
+const AUTOMATIONS = { absence: 1, retard: 1, impaye: 7, echeance: 3, bulletin: 7, rendezvous: 1, reinscription: 1, anniversaire: 1 };
 const automations = () => {
-  const saved = getSetting('messaging_automations', {});
-  return Object.fromEntries(Object.entries(AUTOMATIONS).map(([k, every]) => [k, { on: false, time: '09:00', days: '1,2,3,4,5', channel: 'whatsapp', every, ...saved[k] }]));
+  const saved = json('messaging_automations');
+  return Object.fromEntries(Object.entries(AUTOMATIONS).map(([k, every]) => [k, { on: false, time: '09:00', days: '1,2,3,4,5', channel: 'whatsapp', every, class_id: null, date: '', ...saved[k] }]));
 };
 const PARENT_JOIN = 'JOIN students s ON s.id=x.student_id JOIN student_parents sp ON sp.student_id=s.id JOIN parents p ON p.id=sp.parent_id';
 const PARENT_COLS = 'p.id, p.first_name, p.last_name, p.phone, s.id AS sid, s.first_name AS sfn, s.last_name AS sln';
-function events(kind, every) {
+function events(kind, every, config) {
   const date = today();
+  const everyone = (where, ...p) => db.prepare(`SELECT ${PARENT_COLS}, s.id AS ref FROM students s JOIN student_parents sp ON sp.student_id=s.id JOIN parents p ON p.id=sp.parent_id WHERE s.status='inscrit' AND ${where}`).all(...p);
+  if (kind === 'anniversaire') return everyone("substr(s.birth_date,6)=?", date.slice(5)).map((r) => ({ ...r, ref: `${r.sid}:${date.slice(0, 4)}` }));
+  if (kind === 'reinscription') return config.date === date ? everyone('1=1').map((r) => ({ ...r, ref: `${r.sid}:${date.slice(0, 4)}` })) : [];
+  if (kind === 'rendezvous') return db.prepare(`SELECT ${PARENT_COLS}, m.id AS ref, substr(m.starts_at,1,10) AS day FROM meetings m JOIN students s ON s.class_id=m.class_id AND s.status='inscrit'
+    JOIN student_parents sp ON sp.student_id=s.id JOIN parents p ON p.id=sp.parent_id
+    WHERE m.kind IN ('parents','reunion_parents') AND m.state<>'annulee' AND substr(m.starts_at,1,10)=date('now','localtime',?)`).all(`+${Math.max(1, every)} day`);
   const plus = new Date(Date.now() + every * 864e5).toISOString().slice(0, 10);
   if (kind === 'absence' || kind === 'retard') return db.prepare(`SELECT ${PARENT_COLS}, x.id AS ref, x.date AS day FROM attendance x ${PARENT_JOIN}
     WHERE x.date=? AND x.kind=?${kind === 'absence' ? ' AND x.notified_at IS NULL' : ''}`).all(date, kind);
@@ -179,12 +205,14 @@ async function runAutomations() {
   const config = automations(), now = new Date(), date = today();
   const time = now.toTimeString().slice(0, 5), weekday = String(now.getDay() || 7);
   for (const [kind, a] of Object.entries(config)) {
-    if (!a.on || a.lastRun === date || time < a.time || !a.days.split(',').includes(weekday)) continue;
+    if (!a.on || a.lastRun === date || time < a.time || !inHours(time) || !a.days.split(',').includes(weekday)) continue;
     a.lastRun = date;
-    setSetting('messaging_automations', config);
+    setSetting('messaging_automations', JSON.stringify(config));
     const template = db.prepare("SELECT body FROM message_templates WHERE key=? AND lang='fr' AND archived_at IS NULL").get(kind);
     if (!template) continue;
-    for (const r of events(kind, a.every)) {
+    for (const r of events(kind, a.every, a)) {
+      if (optedOut(r.id, a.channel)) continue;
+      if (a.class_id && !db.prepare('SELECT 1 FROM students WHERE id=? AND class_id=?').get(r.sid, a.class_id)) continue;
       // les impayés sont relancés au plus une fois par période de « every » jours
       const key = `${kind}:${r.ref}:${r.id}`;
       const seen = db.prepare('SELECT created_at FROM message_dedup WHERE key=?').get(key);
@@ -194,6 +222,21 @@ async function runAutomations() {
       await queue({ channel: a.channel, parent: r, student: { id: r.sid }, user: { id: null }, category: kind,
         body: fill(template.body, { parent: `${r.first_name} ${r.last_name}`, eleve: `${r.sfn} ${r.sln}`, date: (r.day || date).split('-').reverse().join('/'), montant: r.amount?.toFixed(2) || '', ecole: school() }) });
     }
+  }
+}
+
+const again = (m, user) => ({ channel: m.channel, parent: { id: m.parent_id, phone: m.phone, email: m.phone, user_id: m.user_id }, student: m.student_id ? { id: m.student_id } : null,
+  user, body: m.body, category: m.category, invoiceId: m.invoice_id, recipient: m.recipient, subject: m.subject, fileId: m.file_id });
+
+/** Messages programmés arrivés à échéance, dans les horaires autorisés. */
+async function runScheduled() {
+  const now = localNow();
+  if (!inHours(now.slice(11))) return;
+  for (const m of db.prepare("SELECT * FROM messages WHERE state='scheduled' AND scheduled_at<=? ORDER BY id LIMIT 200").all(now)) {
+    // marqué avant l'envoi : jamais deux envois du même message
+    if (!db.prepare("UPDATE messages SET state='cancelled' WHERE id=? AND state='scheduled'").run(m.id).changes) continue;
+    await queue(again(m, { id: m.created_by }));
+    db.prepare('DELETE FROM messages WHERE id=?').run(m.id);
   }
 }
 
@@ -268,82 +311,201 @@ export function registerMessaging(api) {
   const reader = (req, res) => { if (!can(req.user, 'messages', 'read')) { err(res, 403, 'Accès refusé'); return false; } return true; };
   const wrap = (fn) => async (req, res) => { if (!guard(req, res)) return; try { await fn(req, res); } catch (e) { sendErr(res, e); } };
 
+  /* Chaque destinataire : { id, first_name, last_name, phone, email, user_id, sid, sfn, sln, classe }. */
+  const PARENTS = `SELECT p.id, p.first_name, p.last_name, p.phone, p.email, (SELECT id FROM users u WHERE u.role='parent' AND u.ref_id=p.id AND u.active=1) AS user_id,
+    s.id AS sid, s.first_name AS sfn, s.last_name AS sln, c.name AS classe, GROUP_CONCAT(DISTINCT s.first_name) AS children
+    FROM parents p JOIN student_parents sp ON sp.parent_id=p.id JOIN students s ON s.id=sp.student_id AND s.status='inscrit'
+    LEFT JOIN classes c ON c.id=s.class_id LEFT JOIN levels l ON l.id=c.level_id`;
+  const parentsWhere = (where = '1=1', ...p) => db.prepare(`${PARENTS} WHERE ${where} GROUP BY p.id ORDER BY p.last_name LIMIT 1000`).all(...p);
+  const GROUPS = {
+    all: ['Tous les parents', '1=1'],
+    transport: ['Parents d’élèves transportés', "s.id IN (SELECT student_id FROM transport_subs WHERE status='actif')"],
+    unpaid: ['Parents avec impayés échus', "s.id IN (SELECT student_id FROM invoice_balances WHERE cancelled=0 AND draft=0 AND balance>0.005 AND eff_due<date('now','localtime'))"],
+  };
+  const person = (table, role, where = '') => db.prepare(`SELECT NULL AS id, t.id AS ref, t.first_name, t.last_name, t.phone, t.email,
+    (SELECT id FROM users u WHERE u.role='${role}' AND u.ref_id=t.id AND u.active=1) AS user_id FROM ${table} t ${where} ORDER BY t.last_name`).all();
+  const students = () => db.prepare(`SELECT NULL AS id, s.id AS ref, s.id AS sid, s.first_name, s.last_name, s.first_name AS sfn, s.last_name AS sln, c.name AS classe, NULL AS phone, NULL AS email,
+    (SELECT id FROM users u WHERE u.role='eleve' AND u.ref_id=s.id AND u.active=1) AS user_id FROM students s LEFT JOIN classes c ON c.id=s.class_id WHERE s.status='inscrit' ORDER BY s.last_name LIMIT 1000`).all();
+  const directory = (req, type) => {
+    if (type === 'parents') return parentsWhere().map((r) => ({ ...r, ref: r.id, detail: r.children }));
+    if (type === 'students') return students().map((r) => ({ ...r, detail: r.classe }));
+    if (type === 'teachers') return person('teachers', 'enseignant', 'WHERE COALESCE(t.active,1)=1');
+    if (type === 'staff') {
+      if (!manage(req)) throw new HttpError(403, 'Envoi au personnel réservé à la direction');
+      return person('staff', 'personnel', 'WHERE COALESCE(t.active,1)=1');
+    }
+    if (type === 'classes') return db.prepare('SELECT c.id AS ref, c.name, l.name AS detail FROM classes c JOIN levels l ON l.id=c.level_id JOIN years y ON y.id=c.year_id AND y.current=1 ORDER BY c.name').all();
+    if (type === 'levels') return db.prepare('SELECT id AS ref, name, cycle AS detail FROM levels ORDER BY position').all();
+    if (type === 'groups') return Object.entries(GROUPS).map(([ref, [name]]) => ({ ref, name }));
+    throw new Error('Destinataires invalides');
+  };
+
   api.get('/messaging/recipients', (req, res) => {
     if (!reader(req, res)) return;
-    const type = req.query.type;
-    if (type === 'parents') return res.json(db.prepare(`SELECT p.id, p.last_name || ' ' || p.first_name AS name, GROUP_CONCAT(s.first_name, ', ') AS detail FROM parents p
-      JOIN student_parents sp ON sp.parent_id=p.id JOIN students s ON s.id=sp.student_id AND s.status='inscrit' GROUP BY p.id ORDER BY p.last_name`).all());
-    if (type === 'teachers') return res.json(db.prepare("SELECT id, last_name || ' ' || first_name AS name, '' AS detail FROM teachers ORDER BY last_name").all());
-    if (type === 'staff' && manage(req)) return res.json(db.prepare("SELECT id, last_name || ' ' || first_name AS name, position AS detail FROM staff WHERE COALESCE(active,1)=1 ORDER BY last_name").all());
-    err(res, 403, 'Accès refusé');
+    try {
+      res.json(directory(req, req.query.type).map((r) => ({
+        id: r.ref, name: r.name || `${r.last_name} ${r.first_name}`, detail: r.detail || '',
+        ...('first_name' in r && { phone: !!normalizePhone(r.phone), email: !!validEmail(r.email), account: !!r.user_id }),
+      })));
+    } catch (e) { sendErr(res, e); }
   });
 
   function audience(req, b) {
-    const ids = (Array.isArray(b.ids) ? b.ids : []).map(Number).filter(Number.isInteger).slice(0, 1000);
-    if (b.audience === 'teachers' || b.audience === 'staff') {
-      if (b.audience === 'staff' && !manage(req)) throw new HttpError(403, 'Envoi au personnel réservé à la direction');
-      if (!ids.length) return db.prepare(`SELECT NULL AS id, first_name, last_name, phone FROM ${b.audience === 'staff' ? 'staff' : 'teachers'}${b.audience === 'staff' ? ' WHERE COALESCE(active,1)=1' : ''}`).all();
-      return db.prepare(`SELECT NULL AS id, first_name, last_name, phone FROM ${b.audience === 'staff' ? 'staff' : 'teachers'} WHERE id IN (${inList(ids)})`).all(...ids);
+    const type = String(b.audience || '');
+    const raw = Array.isArray(b.ids) ? b.ids.slice(0, 1000) : [];
+    if (!raw.length) throw new Error('Sélectionnez au moins un destinataire');
+    const ids = raw.map(Number).filter(Number.isInteger);
+    if (type === 'classes') return parentsWhere(`s.class_id IN (${inList(ids)})`, ...ids);
+    if (type === 'levels') return parentsWhere(`l.id IN (${inList(ids)})`, ...ids);
+    if (type === 'groups') {
+      const seen = new Map();
+      for (const key of raw) if (Object.hasOwn(GROUPS, key)) for (const r of parentsWhere(GROUPS[key][1])) seen.set(r.id, r);
+      return [...seen.values()];
     }
-    const where = ["s.status='inscrit'"], params = [];
-    if (b.audience === 'parents') { if (!ids.length) throw new Error('Sélectionnez au moins un parent'); where.push(`p.id IN (${inList(ids)})`); params.push(...ids); }
-    else if (b.audience === 'class') { where.push('s.class_id=?'); params.push(Number(b.class_id)); }
-    else if (b.audience === 'cycle') { where.push('l.cycle=?'); params.push(String(b.cycle)); }
-    else if (b.audience !== 'all') throw new Error('Destinataires invalides');
-    return db.prepare(`SELECT p.id, p.first_name, p.last_name, p.phone, s.id AS sid, s.first_name AS sfn, s.last_name AS sln, c.name AS classe FROM parents p
-      JOIN student_parents sp ON sp.parent_id=p.id JOIN students s ON s.id=sp.student_id LEFT JOIN classes c ON c.id=s.class_id LEFT JOIN levels l ON l.id=c.level_id
-      WHERE ${where.join(' AND ')} GROUP BY p.id ORDER BY p.last_name LIMIT 1000`).all(...params);
+    return directory(req, type).filter((r) => ids.includes(r.ref));
+  }
+  /** Écarte les coordonnées absentes, les doublons et les refus exprimés par les parents. */
+  function sift(channel, rows) {
+    const seen = new Set(), out = { list: [], duplicates: 0, invalid: 0, refused: 0 };
+    for (const r of rows) {
+      const contact = contactOf(channel, r);
+      if (contact && seen.has(contact)) { out.duplicates++; continue; }
+      if (contact) seen.add(contact); else out.invalid++;
+      if (optedOut(r.id, channel)) { out.refused++; continue; }
+      out.list.push({ ...r, contact });
+    }
+    return out;
   }
   const personalize = (tpl, r) => fill(tpl, {
     parent: `${r.first_name} ${r.last_name}`, eleve: r.sfn ? `${r.sfn} ${r.sln}` : '', classe: r.classe || '', date: today().split('-').reverse().join('/'), ecole: school(),
     montant: r.sid ? (db.prepare('SELECT COALESCE(SUM(balance),0) AS n FROM invoice_balances WHERE student_id=? AND cancelled=0 AND draft=0 AND eff_due<?').get(r.sid, today()).n).toFixed(2) : '',
   });
 
+  function saveFile(file, userId) {
+    const name = String(file?.name || '').replace(/[\r\n"\\/]/g, '').slice(0, 120);
+    const data = Buffer.from(String(file?.data || ''), 'base64');
+    const head = data.subarray(0, 4).toString('hex');
+    const mime = head === '25504446' ? 'application/pdf' : head === '89504e47' ? 'image/png' : head.startsWith('ffd8ff') ? 'image/jpeg' : null;
+    if (!name || !mime || data.length > 600000) throw new Error('Pièce jointe : PDF, PNG ou JPEG de 600 Ko maximum');
+    return Number(db.prepare('INSERT INTO message_files(name,mime,data,created_by) VALUES (?,?,?,?)').run(name, mime, data, userId).lastInsertRowid);
+  }
+
   api.post('/messaging/compose', wrap(async (req, res) => {
     const b = req.body || {};
-    if (!['sms', 'whatsapp'].includes(b.channel)) throw new Error('Canal invalide');
+    if (!CHANNELS.includes(b.channel)) throw new Error('Canal invalide');
     const tpl = String(b.body || '').trim().slice(0, 600);
     if (!tpl) throw new Error('Message vide');
-    const rows = audience(req, b);
-    if (b.preview) return res.json({ count: rows.length, invalid: rows.filter((r) => !normalizePhone(r.phone)).length, sample: rows[0] ? personalize(tpl, rows[0]) : '' });
-    if (!rows.length) throw new Error('Aucun destinataire');
-    const out = { draft: 0, queued: 0, sent: 0, failed: 0 };
-    for (const r of rows) {
-      const recipient = `${r.last_name} ${r.first_name}`;
-      if (b.draft) {
-        db.prepare("INSERT INTO messages(channel,parent_id,student_id,phone,body,status,state,provider,created_by,recipient) VALUES (?,?,?,?,?,'queued','draft',?,?,?)")
-          .run(b.channel, r.id, r.sid ?? null, normalizePhone(r.phone) || String(r.phone || '—'), personalize(tpl, r), PROVIDER, req.user.id, recipient);
-        out.draft++;
-      } else out[await queue({ channel: b.channel, parent: r, student: r.sid ? { id: r.sid } : null, user: req.user, body: personalize(tpl, r), recipient })]++;
+    const subject = String(b.subject || '').trim().slice(0, 120) || null;
+    const found = sift(b.channel, audience(req, b));
+    if (b.preview) {
+      return res.json({ count: found.list.length, invalid: found.invalid, duplicates: found.duplicates, refused: found.refused,
+        samples: found.list.slice(0, 30).map((r) => ({ name: `${r.last_name} ${r.first_name}`, ok: !!r.contact, text: personalize(tpl, r) })) });
     }
-    audit(req.user, 'messages', 'messages', null, { channel: b.channel, audience: b.audience, n: rows.length, draft: !!b.draft });
+    if (!found.list.length) throw new Error('Aucun destinataire');
+    if (b.file && b.channel !== 'interne') throw new Error('Les pièces jointes ne sont possibles que pour la notification interne');
+    let when = null;
+    if (b.scheduled_at && !b.draft) {
+      when = String(b.scheduled_at);
+      if (!/^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$/.test(when) || when <= localNow()) throw new Error('Date de programmation invalide');
+      if (!inHours(when.slice(11))) throw new Error(`Programmation hors des horaires autorisés (${preferences().from}–${preferences().to})`);
+    }
+    const fileId = b.file ? saveFile(b.file, req.user.id) : null;
+    const out = { draft: 0, scheduled: 0, queued: 0, sent: 0, failed: 0 };
+    for (const r of found.list) {
+      const recipient = `${r.last_name} ${r.first_name}`, body = personalize(tpl, r);
+      if (b.draft || when) {
+        const state = b.draft ? 'draft' : 'scheduled';
+        record({ channel: b.channel, parent_id: r.id, student_id: r.sid ?? null, phone: b.channel === 'interne' ? (r.contact ? 'compte' : '—') : r.contact || '—',
+          body, subject, status: 'queued', state, scheduled_at: when, provider: PROVIDER, created_by: req.user.id, recipient, user_id: r.user_id ?? null, file_id: fileId });
+        out[state]++;
+      } else out[await queue({ channel: b.channel, parent: r, student: r.sid ? { id: r.sid } : null, user: req.user, body, recipient, subject, fileId })]++;
+    }
+    audit(req.user, 'messages', 'messages', null, { channel: b.channel, audience: b.audience, n: found.list.length, draft: !!b.draft, scheduled: when });
     res.json(out);
   }));
 
+  api.get('/messaging/stats', (req, res) => {
+    if (!reader(req, res)) return;
+    const out = { sent: 0, delivered: 0, pending: 0, failed: 0, simulated: 0 };
+    const GROUP = { sent: 'sent', delivered: 'delivered', read: 'delivered', queued: 'pending', draft: 'pending', scheduled: 'pending', failed: 'failed' };
+    for (const r of db.prepare("SELECT CASE WHEN status='failed' THEN 'failed' ELSE COALESCE(state,status) END AS s, COUNT(*) AS n, SUM(simulated) AS sim FROM messages GROUP BY 1").all()) {
+      if (GROUP[r.s]) out[GROUP[r.s]] += r.n;
+      out.simulated += r.sim || 0;
+    }
+    res.json(out);
+  });
+
+  const linkOf = (m) => {
+    if (m.state_now !== 'queued' || m.simulated) return null;
+    if (m.channel === 'whatsapp' && m.phone.startsWith('+')) return `https://wa.me/${m.phone.slice(1)}?text=${encodeURIComponent(m.body)}`;
+    if (m.channel === 'email' && validEmail(m.phone)) return `mailto:${m.phone}?subject=${encodeURIComponent(m.subject || school())}&body=${encodeURIComponent(m.body)}`;
+    return null;
+  };
   api.get('/messaging/history', (req, res) => {
     if (!reader(req, res)) return;
     const q = req.query, where = ['1=1'], params = [];
-    if (['sms', 'whatsapp'].includes(q.channel)) { where.push('channel=?'); params.push(q.channel); }
+    if (CHANNELS.includes(q.channel)) { where.push('channel=?'); params.push(q.channel); }
     if (q.status) { where.push('state_now=?'); params.push(String(q.status)); }
+    for (const [key, op] of [['from', '>='], ['to', '<=']]) if (/^\d{4}-\d{2}-\d{2}$/.test(q[key])) { where.push(`date(created_at,'localtime')${op}?`); params.push(q[key]); }
     const search = String(q.q || '').trim().slice(0, 80);
     if (search) { where.push('(name LIKE ? OR phone LIKE ? OR body LIKE ?)'); params.push(`%${search}%`, `%${search}%`, `%${search}%`); }
-    const sql = `SELECT * FROM (SELECT m.*, COALESCE(m.state, m.status) AS state_now, COALESCE(m.recipient, p.last_name || ' ' || p.first_name, '') AS name FROM messages m LEFT JOIN parents p ON p.id=m.parent_id) WHERE ${where.join(' AND ')}`;
+    const sql = `SELECT * FROM (SELECT m.*, CASE WHEN m.status='failed' THEN 'failed' ELSE COALESCE(m.state, m.status) END AS state_now, COALESCE(m.recipient, p.last_name || ' ' || p.first_name, '') AS name,
+      (SELECT name FROM message_files f WHERE f.id=m.file_id) AS file FROM messages m LEFT JOIN parents p ON p.id=m.parent_id) WHERE ${where.join(' AND ')}`;
     const { limit, offset } = pageParams(req, 500, 25);
     res.set('X-Total-Count', String(db.prepare(`SELECT COUNT(*) c FROM (${sql})`).get(...params).c));
-    res.json(db.prepare(`${sql} ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`).all(...params)
-      .map((m) => ({ ...m, link: m.channel === 'whatsapp' && m.state_now === 'queued' && m.phone.startsWith('+') ? `https://wa.me/${m.phone.slice(1)}?text=${encodeURIComponent(m.body)}` : null })));
+    res.json(db.prepare(`${sql} ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`).all(...params).map((m) => ({ ...m, link: linkOf(m) })));
   });
+
+  /* ---------- notifications internes reçues : chacun ne voit que les siennes ---------- */
+  api.get('/messaging/inbox', (req, res) => {
+    res.json(db.prepare(`SELECT m.id, m.subject, m.body, m.created_at, m.state, m.file_id, f.name AS file FROM messages m LEFT JOIN message_files f ON f.id=m.file_id
+      WHERE m.channel='interne' AND m.user_id=? AND m.state IN ('delivered','read') ORDER BY m.id DESC LIMIT 100`).all(req.user.id));
+  });
+  api.post('/messaging/inbox/:id/read', (req, res) => {
+    db.prepare("UPDATE messages SET state='read' WHERE id=? AND user_id=? AND state='delivered'").run(Number(req.params.id), req.user.id);
+    res.json({ ok: true });
+  });
+  api.get('/messaging/files/:id', (req, res) => {
+    const f = db.prepare('SELECT * FROM message_files WHERE id=?').get(Number(req.params.id));
+    if (!f || !(can(req.user, 'messages', 'read') || db.prepare("SELECT 1 FROM messages WHERE file_id=? AND user_id=? AND state IN ('delivered','read')").get(f.id, req.user.id))) return err(res, 404, 'Introuvable');
+    res.set({ 'Content-Type': f.mime, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`, 'X-Content-Type-Options': 'nosniff' });
+    res.send(Buffer.from(f.data));
+  });
+
+  /* ---------- expéditeur, horaires et préférences ---------- */
+  api.get('/messaging/settings', (req, res) => {
+    if (!reader(req, res)) return;
+    res.json({ ...preferences(), optouts: db.prepare("SELECT o.parent_id, o.channel, p.last_name || ' ' || p.first_name AS name FROM message_optouts o JOIN parents p ON p.id=o.parent_id ORDER BY name").all(),
+      smtp: ['SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD'].map((name) => ({ name, set: !!env[name] })) });
+  });
+  api.put('/messaging/settings', wrap((req, res) => {
+    if (!manage(req)) throw new HttpError(403, 'Réservé à la direction');
+    const b = req.body || {}, hour = /^([01]\d|2[0-3]):[0-5]\d$/;
+    if (!hour.test(b.from) || !hour.test(b.to) || b.from >= b.to) throw new Error('Horaires invalides');
+    setSetting('messaging_settings', JSON.stringify({ sender: String(b.sender || '').trim().slice(0, 60), from: b.from, to: b.to }));
+    audit(req.user, 'settings', 'messages', null);
+    res.json({ ok: true });
+  }));
+  api.put('/messaging/optouts', wrap((req, res) => {
+    const id = Number(req.body?.parent_id), channel = String(req.body?.channel);
+    if (!CHANNELS.includes(channel) || !db.prepare('SELECT 1 FROM parents WHERE id=?').get(id)) throw new Error('Préférence invalide');
+    if (req.body.refused) db.prepare('INSERT OR IGNORE INTO message_optouts(parent_id,channel) VALUES (?,?)').run(id, channel);
+    else db.prepare('DELETE FROM message_optouts WHERE parent_id=? AND channel=?').run(id, channel);
+    audit(req.user, 'optout', 'messages', id, { channel, refused: !!req.body.refused });
+    res.json({ ok: true });
+  }));
   const messageOf = (id) => { const m = db.prepare('SELECT * FROM messages WHERE id=?').get(Number(id)); if (!m) throw new HttpError(404, 'Introuvable'); return m; };
   api.post('/messages/:id/cancel', wrap((req, res) => {
     const m = messageOf(req.params.id);
-    if (!(m.state === 'draft' || (!m.state && m.status === 'queued'))) throw new HttpError(409, 'Seul un message en attente peut être annulé');
+    if (!(['draft', 'scheduled'].includes(m.state) || (!m.state && m.status === 'queued'))) throw new HttpError(409, 'Seul un message en attente peut être annulé');
     db.prepare("UPDATE messages SET state='cancelled' WHERE id=?").run(m.id);
     audit(req.user, 'cancel', 'messages', m.id);
     res.json({ ok: true });
   }));
   api.post('/messages/:id/resend', wrap(async (req, res) => {
     const m = messageOf(req.params.id);
-    const status = await queue({ channel: m.channel, parent: { id: m.parent_id, phone: m.phone }, student: m.student_id ? { id: m.student_id } : null, user: req.user, body: m.body, category: m.category, invoiceId: m.invoice_id, recipient: m.recipient });
+    if (m.simulated) throw new HttpError(409, 'Exemple simulé : aucun envoi possible');
+    const status = await queue(again(m, req.user));
     if (m.state === 'draft') db.prepare('DELETE FROM messages WHERE id=?').run(m.id);
     audit(req.user, 'resend', 'messages', m.id);
     res.json({ status });
@@ -366,15 +528,16 @@ export function registerMessaging(api) {
     if (!data.name || !data.body) throw new Error('Nom et message requis');
     return data;
   };
+  const category = (v) => (['absence', 'retard', 'paiement', 'inscription', 'bulletin', 'evenement', 'urgence'].includes(v) ? v : null);
   api.post('/messaging/templates', wrap((req, res) => {
     const d = templateData(req.body || {});
-    res.status(201).json({ id: Number(db.prepare('INSERT INTO message_templates(name,lang,body) VALUES (?,?,?)').run(d.name, d.lang, d.body).lastInsertRowid) });
+    res.status(201).json({ id: Number(db.prepare('INSERT INTO message_templates(name,lang,body,category) VALUES (?,?,?,?)').run(d.name, d.lang, d.body, category(req.body?.category)).lastInsertRowid) });
   }));
   api.put('/messaging/templates/:id', wrap((req, res) => {
     const t = db.prepare('SELECT * FROM message_templates WHERE id=?').get(Number(req.params.id));
     if (!t) throw new HttpError(404, 'Introuvable');
     if (req.body?.archived !== undefined) db.prepare(`UPDATE message_templates SET archived_at=${req.body.archived ? "datetime('now')" : 'NULL'} WHERE id=?`).run(t.id);
-    else { const d = templateData(req.body || {}); db.prepare('UPDATE message_templates SET name=?, lang=?, body=? WHERE id=?').run(d.name, d.lang, d.body, t.id); }
+    else { const d = templateData(req.body || {}); db.prepare('UPDATE message_templates SET name=?, lang=?, body=?, category=? WHERE id=?').run(d.name, d.lang, d.body, category(req.body.category), t.id); }
     res.json({ ok: true });
   }));
 
@@ -387,10 +550,11 @@ export function registerMessaging(api) {
       const a = req.body?.[key];
       if (!a) continue;
       if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(a.time)) throw new Error('Heure invalide');
-      next[key] = { on: !!a.on, time: a.time, days: String(a.days || '').split(',').filter((d) => /^[1-7]$/.test(d)).join(','), channel: a.channel === 'sms' ? 'sms' : 'whatsapp',
+      next[key] = { on: !!a.on, time: a.time, days: String(a.days || '').split(',').filter((d) => /^[1-7]$/.test(d)).join(','), channel: CHANNELS.includes(a.channel) ? a.channel : 'whatsapp',
+        class_id: Number(a.class_id) || null, date: /^\d{4}-\d{2}-\d{2}$/.test(a.date) ? a.date : '',
         every: Math.min(Math.max(Math.floor(Number(a.every)) || next[key].every, 1), 60), lastRun: next[key].lastRun };
     }
-    setSetting('messaging_automations', next);
+    setSetting('messaging_automations', JSON.stringify(next));
     audit(req.user, 'automations', 'messages', null, next);
     res.json(next);
   }));
@@ -409,5 +573,5 @@ export function registerMessaging(api) {
     res.json({ connected: r.ok, status: r.status });
   }));
 
-  setInterval(() => runAutomations().catch((e) => console.error('Automatisations :', e.message)), 60000).unref();
+  setInterval(() => runScheduled().then(runAutomations).catch((e) => console.error('Automatisations :', e.message)), 60000).unref();
 }

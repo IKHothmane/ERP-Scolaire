@@ -3,7 +3,7 @@
 @font-face{font-family:"IBM Plex Sans Arabic";src:url('/vendor/ibm-plex-sans-arabic-arabic-500-normal.woff2') format('woff2');font-weight:500;font-display:swap}
 @font-face{font-family:"IBM Plex Sans Arabic";src:url('/vendor/ibm-plex-sans-arabic-arabic-600-normal.woff2') format('woff2');font-weight:600;font-display:swap}
 @font-face{font-family:"IBM Plex Sans Arabic";src:url('/vendor/ibm-plex-sans-arabic-arabic-700-normal.woff2') format('woff2');font-weight:700;font-display:swap}
-:root{--bg:#F8F9FB;--card:#fff;--brand:#183E65;--brand2:#112F4F;--ink:#17212E;--mut:#667085;--line:#E0E4E9;--radius:6px;--selected:#EAF0F6;--sidebar:236px;--top-height:62px}
+:root{--bg:#FAFCFF;--card:#fff;--brand:#2472C8;--brand2:#1B5FA8;--ink:#1F2A3D;--mut:#5F6B7E;--line:#E4EAF3;--radius:6px;--selected:#EDF4FD;--sidebar:236px;--top-height:62px}
 body{font:14px/1.45 Inter,system-ui,sans-serif}
 [dir=rtl] body{font-family:"IBM Plex Sans Arabic",Inter,system-ui,sans-serif}
 button,.btn,input,select,textarea,.card,.kpi,table,.tw,.modal .m,.err,.ok-msg,.pill,.tt div,.login .box{border-radius:var(--radius)}
@@ -200,3 +200,17 @@ time{color:var(--mut);font-size:11px}
 .demo-bar{position:fixed;inset-block-end:10px;inset-inline-end:10px;z-index:50;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:6px 10px;background:var(--card);border:1px solid var(--brand);border-radius:var(--radius);font-size:12px;color:var(--brand)}
 .demo-bar select{width:auto;max-width:220px}
 @media print{.demo-bar{display:none}}
+
+/* Palette : barre latérale colorée, contenu clair */
+.erp-nav{background:#14263F;color:#E6ECF5;border-inline-end-color:#14263F}
+.erp-brand,.nav-footer{border-color:#2A3F5E}
+.erp-nav .brand-icon{border-color:#2A3F5E;color:#fff}
+.erp-nav .brand-copy strong{color:#fff}
+.erp-nav .brand-copy small,.erp-nav summary,.nav-footer{color:#9FB0C8}
+.erp-nav a{color:#D5DEEB}
+.erp-nav a svg{color:#9FB0C8}
+.erp-nav a:hover{background:#1E3454;color:#fff}
+.erp-nav a.on{background:#2A4A75;color:#fff}
+.erp-nav a.on svg{color:#fff}
+.erp-nav :focus-visible{outline-color:#fff}
+.st-table thead th{background:#F8FAFD}
