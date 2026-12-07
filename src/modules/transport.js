@@ -588,6 +588,11 @@ export function registerTransport(api) {
 
   /** Positions des trajets en cours : personnel autorisé, et familles dont l'enfant est sur le trajet. */
   api.get('/transport/positions', (req, res) => {
+    if (can(req.user, 'vehicles', 'read') && !FAMILY.includes(req.user.role)) {
+      return res.json(db.prepare(`SELECT v.id,v.plate,p.lat,p.lng,p.speed,p.at,t.id trip_id,t.direction,r.name route
+        FROM vehicles v JOIN gps_positions p ON p.id=(SELECT MAX(id) FROM gps_positions WHERE vehicle_id=v.id)
+        LEFT JOIN transport_trips t ON t.id=p.trip_id LEFT JOIN routes r ON r.id=t.route_id ORDER BY v.plate`).all());
+    }
     let filter = '', params = [];
     if (!can(req.user, 'vehicles', 'read')) {
       const ids = FAMILY.includes(req.user.role) ? visibleStudentIds(req.user) || [] : [];

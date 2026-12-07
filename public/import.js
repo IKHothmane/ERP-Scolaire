@@ -11,6 +11,7 @@ const AR = {
   'Ne pas modifier': 'عدم التغيير', 'Compléter les champs vides': 'إكمال الحقول الفارغة', 'Remplacer par le fichier': 'استبدال بمحتوى الملف', 'Rattacher': 'ربط', 'Rattacher tous les parents proposés': 'ربط كل أولياء الأمور المقترحين',
   'Créer les parents inconnus pour les nouveaux élèves': 'إنشاء أولياء الأمور الجدد', 'Importer les lignes valides et ignorer les erreurs': 'استيراد السطور الصالحة وتجاهل الأخطاء', 'Télécharger les erreurs': 'تنزيل الأخطاء',
   'Je confirme l’importation': 'أؤكد الاستيراد', 'Importer': 'استيراد', 'À créer': 'للإنشاء', 'À mettre à jour': 'للتحديث', 'Ignorés': 'متجاهلة', 'Créés': 'تم إنشاؤها', 'Mis à jour': 'تم تحديثها', 'Parents rattachés': 'أولياء مرتبطون', 'Import terminé': 'انتهى الاستيراد', 'Nouvel import': 'استيراد جديد',
+  'Changements': 'التغييرات', 'Aucun changement': 'لا تغيير', 'Remplacements à confirmer': 'استبدالات للتأكيد', 'Je confirme le remplacement des valeurs ci-dessus': 'أؤكد استبدال القيم أعلاه',
   'Date': 'التاريخ', 'Auteur': 'المنفذ', 'Lignes': 'السطور', 'Aucun import': 'لا يوجد استيراد', 'Fichier illisible ou trop volumineux (5 Mo maximum)': 'ملف غير مقروء أو كبير (5 ميغا كحد أقصى)',
 };
 const FIELDS = [
@@ -76,7 +77,9 @@ export async function renderImport(root, ctx) {
   const reset = () => { state = { rows: null, filename: '', mapping: {}, year: (openYears.find((y) => y.current) || openYears[0])?.id ?? '', classMap: {}, result: null, decisions: {}, links: new Set(), skipErrors: false, createParents: true }; step = 1; };
 
   const payload = (commit) => ({ rows: state.rows, mapping: state.mapping, year_id: Number(state.year), class_map: state.classMap, filename: state.filename, commit,
-    ...(commit ? { decisions: state.decisions, links: [...state.links], skip_errors: state.skipErrors, create_parents: state.createParents } : {}) });
+    ...(commit ? { confirm_overwrite: state.confirmOverwrite === true, decisions: state.decisions, links: [...state.links], skip_errors: state.skipErrors, create_parents: state.createParents } : {}) });
+
+  const changeList = (x) => (x.changes.length ? x.changes.map((c) => h('div', {}, `${tr(FIELDS.find(([k]) => k === (c.field === 'class_id' ? 'class' : c.field))[1])} : ${c.current || '—'} → ${c.file}`)) : h('div', { class: 'st-muted' }, tr('Aucun changement')));
 
   async function load(file) {
     if (!file) return;
@@ -157,7 +160,7 @@ export async function renderImport(root, ctx) {
           decision = select([['skip', tr('Ne pas modifier')], ['fill', tr('Compléter les champs vides')], ['overwrite', tr('Remplacer par le fichier')]], state.decisions[x.line] || 'skip', { 'aria-label': `${tr('Décision')} ${x.line}` });
           decision.addEventListener('change', (e) => { state.decisions[x.line] = e.target.value; });
         }
-        return h('tr', {}, h('td', {}, String(x.line)), h('td', {}, x.name, x.existing ? h('div', { class: 'st-muted' }, x.existing) : ''), h('td', {}, x.massar || '—'), h('td', {}, x.class_name || '—'), h('td', {}, decision),
+        return h('tr', {}, h('td', {}, String(x.line)), h('td', {}, x.name, x.existing ? h('div', { class: 'st-muted' }, x.existing) : '', x.action === 'update' ? changeList(x) : ''), h('td', {}, x.massar || '—'), h('td', {}, x.class_name || '—'), h('td', {}, decision),
           h('td', {}, x.parent && x.action !== 'error' ? h('div', {}, x.parent, check('Rattacher', state.links.has(x.line), (on) => state.links[on ? 'add' : 'delete'](x.line))) : '—'), h('td', {}, x.errors.join(' ; ')));
       }))), ui.pagination({ total: list.length, offset, size: 50, go: (o) => { offset = o; draw50(); } }));
     };
@@ -183,6 +186,8 @@ export async function renderImport(root, ctx) {
     }
     const updates = r.rows.filter((x) => x.action === 'update' && ['fill', 'overwrite'].includes(state.decisions[x.line])).length;
     let confirmed = false, busy = false;
+    const overwrites = r.rows.filter((x) => x.action === 'update' && state.decisions[x.line] === 'overwrite');
+    state.confirmOverwrite = false;
     const actions = h('div');
     const drawActions = () => actions.replaceChildren(nav(() => { step = 3; draw(); }, () => run(async () => {
       if (busy) return;
@@ -190,9 +195,11 @@ export async function renderImport(root, ctx) {
       try { state.result = await api('/import/students', { method: 'POST', body: payload(true) }); } finally { busy = false; }
       draw();
       await drawHistory();
-    }), 'Importer', !confirmed));
+    }), 'Importer', !confirmed || (overwrites.length > 0 && !state.confirmOverwrite)));
     drawActions();
     return [ui.metrics(ui.metric('UserPlus', tr('À créer'), r.summary.create), ui.metric('Pencil', tr('À mettre à jour'), updates), ui.metric('Ban', tr('Ignorés'), r.summary.update - updates + r.summary.error)),
+      overwrites.length ? h('div', {}, h('h3', {}, `${tr('Remplacements à confirmer')} (${overwrites.length})`), ui.panel(ui.table([tr('Ligne'), tr('Élève'), tr('Changements')], overwrites.map((x) => h('tr', {}, h('td', {}, String(x.line)), h('td', {}, x.existing), h('td', {}, changeList(x)))))),
+        check('Je confirme le remplacement des valeurs ci-dessus', false, (on) => { state.confirmOverwrite = on; drawActions(); })) : '',
       check('Je confirme l’importation', false, (on) => { confirmed = on; drawActions(); }), actions];
   }
 

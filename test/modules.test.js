@@ -136,13 +136,26 @@ test('messagerie : file d\'attente, numéros normalisés, lien WhatsApp', async 
 
 test('transport : jeton GPS, position visible du parent abonné, capacité', async () => {
   const a = await login('admin@ecole.local');
-  const v = (await a('/vehicles')).json[0];
+  // La position n'est enregistrée que pendant un trajet réellement démarré.
+  let trip, blocked = '';
+  for (const r of (await a('/transport/overview')).json) {
+    for (const direction of ['aller', 'retour']) {
+      const started = await a('/transport/trips', { method: 'POST', body: { route_id: r.id, direction } });
+      if (started.status === 201) { trip = (await a(`/transport/trips/${started.json.id}`)).json.trip; break; }
+      blocked = started.json.error;
+    }
+    if (trip) break;
+  }
+  assert.ok(trip, `aucun trajet démarrable : ${blocked}`);
+  const v = (await a('/vehicles')).json.find((x) => x.id === trip.vehicle_id);
   assert.ok(!('gps_token' in v));
-  assert.equal((await fetch(`${BASE}/gps/ping`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-gps-token': 'faux' }, body: '{"lat":33.5,"lng":-7.5}' })).status, 401);
+  const send = (token, body) => fetch(`${BASE}/gps/ping`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-gps-token': token }, body });
+  assert.equal((await send('faux', '{"lat":33.5,"lng":-7.5}')).status, 401);
   const tok = (await a(`/vehicles/${v.id}/gps-token`, { method: 'POST' })).json.token;
-  const ping = await fetch(`${BASE}/gps/ping`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-gps-token': tok }, body: '{"lat":33.59,"lng":-7.61,"speed":30}' });
+  const ping = await send(tok, '{"lat":33.59,"lng":-7.61,"speed":30}');
   assert.equal(ping.status, 200);
-  assert.equal((await fetch(`${BASE}/gps/ping`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-gps-token': tok }, body: '{"lat":999,"lng":0}' })).status, 400);
+  assert.equal((await ping.json()).recorded, true);
+  assert.equal((await send(tok, '{"lat":999,"lng":0}')).status, 400);
   const pos = (await a('/transport/positions')).json.find((p) => p.id === v.id);
   assert.equal(pos.lat, 33.59);
   assert.equal((await a('/transport/overview')).json.length, 3);

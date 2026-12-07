@@ -1,7 +1,7 @@
 import icons from './vendor/lucide.js';
 
 const groups = [
-  ['Scolarité', 'students parents teachers staff classes subjects timetable attendance grades bulletins'],
+  ['Scolarité', 'admissions students parents teachers staff classes subjects timetable attendance grades bulletins'],
   ['Gestion', 'finance accounting library transport discipline documents import'],
   ['Communication', 'announcements messaging elearning meetings'],
   ['Administration', 'school users audit backups license'],
@@ -12,7 +12,7 @@ const glyphs = {
   attendance: 'ClipboardCheck', grades: 'NotebookPen', bulletins: 'FileText', finance: 'Wallet',
   accounting: 'Calculator', library: 'LibraryBig', transport: 'Bus', discipline: 'ShieldCheck',
   documents: 'FolderOpen', import: 'Upload', announcements: 'Megaphone', messaging: 'Mail',
-  elearning: 'BookOpen', meetings: 'Video', school: 'Settings', users: 'UsersRound',
+  admissions: 'NotebookPen', elearning: 'BookOpen', meetings: 'Video', school: 'Settings', users: 'UsersRound',
   audit: 'ScrollText', backups: 'Database', license: 'KeyRound',
 };
 

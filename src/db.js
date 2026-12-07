@@ -3,6 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { applyPendingRestore } from './backup-core.js';
+import './mode.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const dataDir = process.env.ERP_DATA_DIR || path.join(root, 'data');

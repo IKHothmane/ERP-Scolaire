@@ -20,7 +20,7 @@ const MODULES = {
   students: [/^\/(students|parents|enrollments)\b/, ['students', 'parents']], teachers: [/^\/(teachers|staff)\b/, ['teachers']],
   classes: [/^\/(classes|subjects|level_subjects)\b/, ['classes', 'subjects']], timetable: [/^\/timetable/, ['timetable']],
   attendance: [/^\/attendance/, ['attendance']], grades: [/^\/(assessments|grades|grade-config|bulletin)/, ['grades']],
-  discipline: [/^\/(discipline|incidents)/, ['incidents']], finance: [/^\/(finance|invoices|payments|fee)/, ['invoices', 'payments']],
+  discipline: [/^\/(discipline|incidents)/, ['incidents']], admissions: [/^\/admissions/, ['admissions']], finance: [/^\/(finance|invoices|payments|fee)/, ['invoices', 'payments']],
   accounting: [/^\/(accounting|accounts|entries|expenses)\b/, ['accounts', 'entries']], library: [/^\/(library|books|loans)\b/, ['books', 'loans']],
   transport: [/^\/(transport|vehicles|drivers|routes|route_stops)/, ['vehicles', 'routes']], elearning: [/^\/(courses|quizzes|homework|lessons|course-files|submissions|attempts)\b/, ['courses']],
   meetings: [/^\/(meetings|meeting-files)\b/, ['meetings']], messaging: [/^\/(messaging|messages)\b/, ['messages']],

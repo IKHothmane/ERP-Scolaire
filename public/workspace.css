@@ -195,3 +195,8 @@ time{color:var(--mut);font-size:11px}
 .im-steps [aria-current=step]{color:var(--brand);font-weight:700}
 .im-map{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 16px}
 .im-bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-block:10px}
+
+/* Mode démonstration */
+.demo-bar{position:fixed;inset-block-end:10px;inset-inline-end:10px;z-index:50;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:calc(100vw - 20px);padding:6px 10px;background:var(--card);border:1px solid var(--brand);border-radius:var(--radius);font-size:12px;color:var(--brand)}
+.demo-bar select{width:auto;max-width:220px}
+@media print{.demo-bar{display:none}}

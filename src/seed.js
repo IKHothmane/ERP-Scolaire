@@ -4,6 +4,7 @@ import { hashPassword } from './auth.js';
 import { createInvoice } from './api.js';
 import { MODULE_TABLES } from './modules/schema.js';
 import { seedModules } from './modules/seed_modules.js';
+import { seedPublishedExamples } from './modules/bulletins.js';
 import { backfillAccounting } from './modules/accounting.js';
 import { seedLibraryInventory } from './modules/library.js';
 import { pathToFileURL } from 'node:url';
@@ -270,6 +271,7 @@ export function seed({ reset = false } = {}) {
     db.prepare('INSERT INTO announcements(title,body,audience,created_on) VALUES (?,?,?,?)').run('Conseil de classe', 'Les conseils de classe du semestre 1 se tiendront du 19 au 23 janvier.', 'enseignants', todayIso);
     db.prepare("UPDATE assessments SET status='brouillon' WHERE NOT EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id=assessments.id)").run();
     seedModules();
+    seedPublishedExamples();
     db.prepare('INSERT INTO announcements(title,body,audience,created_on) VALUES (?,?,?,?)').run('Bienvenue', 'Bienvenue sur l\'ERP du Groupe Scolaire Al Amal (données fictives).', 'tous', todayIso);
     db.prepare("INSERT OR IGNORE INTO timetable_state(class_id,status,published_at) SELECT DISTINCT class_id,'publie',datetime('now') FROM timetable").run();
   });

@@ -151,6 +151,7 @@ export function registerEvaluations(api) {
     if (!a) return err(res, 404, 'Introuvable');
     if (!teaches(req.user, a.class_id, a.subject_id)) return err(res, 403, 'Accès refusé');
     if (a.status !== 'brouillon') return err(res, 409, 'Seul un brouillon peut être supprimé');
+    if (hasGrades(a.id)) return err(res, 409, 'Des notes sont saisies : videz-les avant de supprimer ce brouillon');
     db.prepare('DELETE FROM assessments WHERE id=?').run(a.id);
     audit(req.user, 'delete', 'assessments', a.id, { title: a.title, class_id: a.class_id, subject_id: a.subject_id });
     res.json({ ok: true });

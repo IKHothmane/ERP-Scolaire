@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { db } from './db.js';
 import { api } from './api.js';
 import { seed } from './seed.js';
+import { seedDemoExtras } from './modules/seed_demo.js';
 import { backfillAccounting } from './modules/accounting.js';
 import { makeBackup, listBackups } from './backup.js';
 import { purgeExpiredSessions } from './auth.js';
@@ -54,7 +55,7 @@ app.get(/^\/(?!api).*/, (req, res) => res.sendFile(path.join(root, 'public', 'in
 
 /* ---------- base vide : assistant d'installation (jamais de démonstration automatique) ---------- */
 if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
-  if (process.env.ERP_DEMO === '1') { console.log('ERP_DEMO=1 : chargement des données de démonstration...'); seed(); }
+  if (process.env.ERP_DEMO === '1') { console.log('ERP_DEMO=1 : chargement des données de démonstration...'); seed(); seedDemoExtras(); }
   else console.log('Base vide : ouvrez l\'application dans le navigateur pour lancer l\'assistant d\'installation.');
 }
 

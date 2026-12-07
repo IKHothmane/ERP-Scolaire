@@ -498,6 +498,7 @@ window.addEventListener('hashchange', (event) => {
   if (ME) route();
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+import('/demo.js').then((m) => m.startDemo(h)).catch(() => {});
 import('/extra.js')
   .then((m) => m.default({ h, api, modal, buildForm, listPage, F, money, fdate, todayIso, pill, toast, can, loaders, opt, ui, t, lang: () => LANG, ME: () => ME }, PAGES, NAV))
   .catch((e) => console.error('modules complémentaires', e))

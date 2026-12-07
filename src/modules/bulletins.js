@@ -241,6 +241,20 @@ export function previewBulletin(student, semester, year) {
   return row ? draft(row, row.year_id, semester, prepareClass(row.class_id, semester), null) : null;
 }
 
+export function seedPublishedExamples() {
+  const director = db.prepare("SELECT id,role FROM users WHERE role='directeur' ORDER BY id LIMIT 1").get();
+  const rows = db.prepare(`SELECT e.* FROM enrollments e JOIN years y ON y.id=e.year_id AND y.current=1
+    JOIN users u ON u.role='parent' JOIN student_parents sp ON sp.parent_id=u.ref_id AND sp.student_id=e.student_id
+    WHERE e.status='inscrit' AND u.id=(SELECT MIN(id) FROM users WHERE role='parent')`).all();
+  for (const row of rows) {
+    const payload = previewBulletin(row.student_id, 1, row.year_id);
+    if (!director || !payload || payload.missing.length || payload.general == null) continue;
+    const result = db.prepare("INSERT OR IGNORE INTO bulletin_records(student_id,year_id,semester,class_id,status,payload) VALUES (?,?,1,?,'brouillon',?)")
+      .run(row.student_id,row.year_id,row.class_id,JSON.stringify(payload));
+    if (result.changes) for (const step of ['validate','publish']) changeStatus(lookup(director,Number(result.lastInsertRowid)),step,director);
+  }
+}
+
 export function verifyBulletin(code) {
   const item = db.prepare('SELECT payload,published_at FROM bulletin_publications WHERE code=? AND revoked_at IS NULL').get(code);
   if (!item) return { valid: false };

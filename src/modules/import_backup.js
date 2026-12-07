@@ -91,7 +91,7 @@ function analyse(rows, { mapping, yearId, classMap } = {}) {
       rec.class_id = ids.has(chosen) ? chosen : classes.get(norm(cls)) ?? null;
       if (!rec.class_id) errs.push(`Classe inconnue : ${cls}`);
     }
-    const existing = rec.massar ? db.prepare('SELECT id, first_name, last_name FROM students WHERE massar=? COLLATE NOCASE').get(rec.massar) : null;
+    const existing = rec.massar ? db.prepare('SELECT * FROM students WHERE massar=? COLLATE NOCASE').get(rec.massar) : null;
     const parent = rec.parent_phone ? db.prepare('SELECT id, first_name, last_name FROM parents WHERE phone=?').get(rec.parent_phone) : null;
     out.push({ line, rec, class_name: cls, errors: errs, action: errs.length ? 'error' : existing ? 'update' : 'create', existing, existing_id: existing?.id ?? null, parent });
   });
@@ -99,6 +99,13 @@ function analyse(rows, { mapping, yearId, classMap } = {}) {
 }
 
 const FILL = ['gender', 'birth_date', 'birth_place', 'address', 'class_id'];
+/** Champs que le fichier changerait sur une fiche existante (une cellule vide ne remplace rien). */
+function changesOf(x, old) {
+  const className = (id) => (id ? db.prepare('SELECT name FROM classes WHERE id=?').get(id)?.name ?? String(id) : '');
+  return ['last_name', 'first_name', ...FILL].filter((k) => x[k] != null && x[k] !== '' && x[k] !== old[k]).map((k) => ({
+    field: k, current: k === 'class_id' ? className(old[k]) : old[k] ?? '', file: k === 'class_id' ? className(x[k]) : x[k],
+  }));
+}
 /** decision : 'skip' | 'fill' (champs vides seulement) | 'overwrite'. */
 function updateStudent(x, sid, decision) {
   if (decision === 'fill') {
@@ -137,6 +144,9 @@ export function registerImportBackup(api) {
       a.rows.forEach((r) => { summary[r.action]++; });
       const result = { created: 0, updated: 0, skipped: 0, parents: 0 };
       if (commit) {
+        if (wizard && body.confirm_overwrite !== true && a.rows.some((r) => r.action === 'update' && body.decisions?.[r.line] === 'overwrite')) {
+          return err(res, 409, 'Confirmez explicitement le remplacement des fiches existantes');
+        }
         if (summary.error && !(wizard && body.skip_errors === true)) return err(res, 400, `${summary.error} ligne(s) en erreur : corrigez le fichier ou retirez-les avant d'importer`);
         const decisions = body.decisions || {}, links = new Set((Array.isArray(body.links) ? body.links : []).map(Number));
         tx(() => {
@@ -145,7 +155,8 @@ export function registerImportBackup(api) {
             const x = r.rec;
             let sid = r.existing_id;
             if (sid) {
-              const decision = wizard ? (['fill', 'overwrite'].includes(decisions[r.line]) ? decisions[r.line] : 'skip') : 'overwrite';
+              // L'ancien format n'a aucune confirmation : il ne modifie jamais une fiche existante.
+              const decision = wizard && ['fill', 'overwrite'].includes(decisions[r.line]) ? decisions[r.line] : 'skip';
               if (decision !== 'skip') { updateStudent(x, sid, decision); result.updated++; } else result.skipped++;
             } else { sid = insertStudent(x); result.created++; }
             // Un parent déjà connu n'est rattaché qu'après confirmation explicite dans l'assistant.
@@ -155,7 +166,7 @@ export function registerImportBackup(api) {
                 const known = x.parent_phone ? db.prepare('SELECT id FROM parents WHERE phone=?').get(x.parent_phone) : null;
                 result.parents += link(sid, known?.id ?? createParent(x));
               }
-            } else if (x.parent_name) result.parents += link(sid, r.parent?.id ?? createParent(x));
+            } else if (x.parent_name && !r.existing_id) result.parents += link(sid, r.parent?.id ?? createParent(x));
           }
           db.prepare('INSERT INTO import_runs(user_id,filename,year_id,total,created,updated,skipped,errors,parents) VALUES (?,?,?,?,?,?,?,?,?)')
             .run(req.user.id, String(body.filename || 'import.csv').slice(0, 160), a.year_id, a.rows.length, result.created, result.updated, result.skipped, summary.error, result.parents);
@@ -164,7 +175,7 @@ export function registerImportBackup(api) {
       }
       res.json({ committed: !!commit, summary, result, columns: a.columns, rows: a.rows.slice(0, wizard ? 5000 : 300).map((r) => ({
         line: r.line, action: r.action, errors: r.errors, name: `${r.rec.last_name} ${r.rec.first_name}`, massar: r.rec.massar, class_name: r.class_name,
-        existing: r.existing ? `${r.existing.last_name} ${r.existing.first_name}` : null, parent: r.parent ? `${r.parent.last_name} ${r.parent.first_name}` : null,
+        existing: r.existing ? `${r.existing.last_name} ${r.existing.first_name}` : null, changes: r.action === 'update' ? changesOf(r.rec, r.existing) : [], parent: r.parent ? `${r.parent.last_name} ${r.parent.first_name}` : null,
       })) });
     } catch (e) { err(res, 400, e.message.includes('UNIQUE') ? 'Doublon de code Massar' : e.message); }
   });

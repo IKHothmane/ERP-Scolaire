@@ -12,6 +12,7 @@ const general = () => ({ ...GENERAL, ...json('general_config', {}) });
 
 /** Modules facultatifs : préfixes d'API fermés lorsqu'ils sont désactivés. */
 const OPTIONAL = {
+  admissions: /^\/admissions\b/,
   library: /^\/(library|books|loans)\b/, transport: /^\/(transport|vehicles|drivers|routes)\b/, discipline: /^\/(discipline|incidents)\b/,
   elearning: /^\/(courses|quizzes|homework|lessons|course-files|submissions|attempts)\b/, meetings: /^\/(meetings|meeting-files)\b/,
   messaging: /^\/(messaging|messages)\b/, accounting: /^\/accounting\b/,
@@ -62,7 +63,7 @@ export function registerEstablishment(api) {
   api.get('/establishment', admin((req, res) => {
     res.json({
       school: db.prepare('SELECT * FROM school WHERE id=1').get() || {}, branding: branding(), general: general(),
-      stamp: getSetting('document-stamp', ''), modules: Object.keys(OPTIONAL),
+      code: getSetting('establishment_code', process.env.ERP_ESTABLISHMENT_CODE || ''), stamp: getSetting('document-stamp', ''), modules: Object.keys(OPTIONAL),
       years: db.prepare(`SELECT y.*, (SELECT COUNT(DISTINCT student_id) FROM enrollments e WHERE e.year_id=y.id) AS students,
         (SELECT COUNT(*) FROM classes c WHERE c.year_id=y.id) AS classes FROM years y ORDER BY y.label DESC`).all()
         .map((y) => ({ ...y, periods: db.prepare('SELECT name, start_date, end_date FROM year_periods WHERE year_id=? ORDER BY start_date').all(y.id) })),
@@ -90,6 +91,14 @@ export function registerEstablishment(api) {
     if (b.date_format !== undefined) g.date_format = b.date_format === 'iso' ? 'iso' : 'dmy';
     if (Array.isArray(b.disabled)) g.disabled = b.disabled.filter((m) => Object.hasOwn(OPTIONAL, m));
     if (b.rooms && typeof b.rooms === 'object') g.rooms = Object.fromEntries(Object.entries(b.rooms).slice(0, 200).map(([k, v]) => [k.slice(0, 40), Math.max(0, Math.round(Number(v) || 0))]));
+    if (b.locations !== undefined) {
+      if (!Array.isArray(b.locations) || b.locations.length > 200) throw new HttpError(400, 'Liste des salles invalide');
+      const entries = b.locations.map(({room,campus,building,floor}) => {
+        if (!Object.hasOwn(g.rooms,room) || ![campus,building,floor].every(v => typeof v === 'string' && v.length <= 80)) throw new HttpError(400,'Localisation invalide');
+        return [room,{campus,building,floor}];
+      });
+      g.locations = Object.fromEntries(entries);
+    }
     if (Array.isArray(b.holidays)) {
       g.holidays = b.holidays.slice(0, 100).map((h) => {
         const label = String(h.label || '').trim().slice(0, 80);

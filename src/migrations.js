@@ -695,6 +695,16 @@ export const MIGRATIONS = [
     d.exec(`CREATE TABLE import_runs (id INTEGER PRIMARY KEY, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')), user_id INTEGER,
       filename TEXT, year_id INTEGER, total INTEGER, created INTEGER, updated INTEGER, skipped INTEGER, errors INTEGER, parents INTEGER)`);
   } },
+  { version: 24, name: 'admissions : candidatures et préinscriptions', up(d) {
+    d.exec(`CREATE TABLE admissions (
+      id INTEGER PRIMARY KEY, year_id INTEGER NOT NULL REFERENCES years(id), level_id INTEGER NOT NULL REFERENCES levels(id),
+      first_name TEXT NOT NULL, last_name TEXT NOT NULL, gender TEXT, birth_date TEXT NOT NULL, previous_school TEXT,
+      parent_name TEXT NOT NULL, parent_phone TEXT NOT NULL, parent_email TEXT, message TEXT,
+      status TEXT NOT NULL DEFAULT 'nouvelle' CHECK (status IN ('nouvelle','entretien','attente','acceptee','refusee','inscrite')),
+      source TEXT NOT NULL DEFAULT 'sur_place', interview_at TEXT, test_score REAL, notes TEXT, documents TEXT NOT NULL DEFAULT '[]',
+      student_id INTEGER REFERENCES students(id) ON DELETE SET NULL, decided_at TEXT, created_by INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')))`);
+  } },
 ];
 
 export function migrate() {

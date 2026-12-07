@@ -16,6 +16,8 @@ import { registerAccounting } from './modules/accounting.js';
 import { registerFinance } from './modules/finance.js';
 import { registerTransport, registerTransportPublic } from './modules/transport.js';
 import { registerSchoolLife } from './modules/school_life.js';
+import { registerDemo } from './modules/demo.js';
+import { registerAdmissions, registerAdmissionsPublic } from './modules/admissions.js';
 import { registerUsers, accessGate, PROFILES } from './modules/users.js';
 import { registerEstablishment, moduleGate, checkYear } from './modules/establishment.js';
 import { registerMessaging } from './modules/messaging.js';
@@ -99,6 +101,7 @@ api.post('/setup', (req, res) => {
       db.prepare('INSERT INTO years(label,start_date,end_date,current) VALUES (?,?,?,1)').run(label, start, end);
       uid = Number(db.prepare('INSERT INTO users(email,name,role,password_hash) VALUES (?,?,?,?)').run(email, adminName, 'admin', hashPassword(String(b.admin_password))).lastInsertRowid);
       setSetting('installed_on', today());
+      setSetting('establishment_code', process.env.ERP_ESTABLISHMENT_CODE || `ETB-${Date.now().toString(36).toUpperCase()}`);
     });
     audit({ id: uid }, 'setup', 'school', 1);
     setSessionCookie(res, createSession(uid));
@@ -138,6 +141,8 @@ api.get('/me', (req, res) => {
 
 registerTransportPublic(api);
 registerDocumentsPublic(api);
+registerDemo(api);
+registerAdmissionsPublic(api);
 
 // everything below needs a session
 api.use((req, res, next) => (req.user ? next() : err(res, 401, 'Non connecté')));
@@ -146,6 +151,7 @@ api.use((req, res, next) => (req.user ? next() : err(res, 401, 'Non connecté'))
 api.use(licenseGate);
 api.use(accessGate);
 api.use(moduleGate);
+registerAdmissions(api);
 api.get('/license', (req, res) => res.json(licenseSummary(req.user.role === 'admin')));
 api.put('/license', (req, res) => {
   if (req.user.role !== 'admin') return err(res, 403, 'Accès refusé');
@@ -243,6 +249,8 @@ function checkDuplicate(d, selfId, req) {
 const HISTORY = [['factures', 'SELECT COUNT(*) c FROM invoices WHERE student_id=?'], ['notes', 'SELECT COUNT(*) c FROM grades WHERE student_id=?'],
   ['absences', 'SELECT COUNT(*) c FROM attendance WHERE student_id=?'], ['incidents', 'SELECT COUNT(*) c FROM discipline_students WHERE student_id=?'],
   ['documents', 'SELECT COUNT(*) c FROM documents WHERE student_id=?'], ['prêts', 'SELECT COUNT(*) c FROM loans WHERE student_id=?'],
+  ['transport', 'SELECT (SELECT COUNT(*) FROM transport_subs WHERE student_id=s.id) + (SELECT COUNT(*) FROM transport_trip_riders WHERE student_id=s.id) c FROM students s WHERE s.id=?'],
+  ['bulletins', 'SELECT COUNT(*) c FROM bulletin_records WHERE student_id=?'],
   ['quiz et devoirs', 'SELECT (SELECT COUNT(*) FROM quiz_attempts WHERE student_id=s.id) + (SELECT COUNT(*) FROM homework_submissions WHERE student_id=s.id) c FROM students s WHERE s.id=?'],
   ['inscriptions antérieures', 'SELECT COUNT(*) c FROM enrollments e JOIN students s ON s.id=e.student_id WHERE e.student_id=? AND e.year_id NOT IN (SELECT year_id FROM classes WHERE id=s.class_id)']];
 
@@ -318,6 +326,8 @@ api.get('/subjects/:id/usage', (req, res) => {
 });
 RES.classes.beforeDelete = (row) => {
   const n = (sql) => db.prepare(sql).get(row.id).c;
+  if (['attendance', 'attendance_rolls', 'courses', 'timetable_history'].some((t) => n(`SELECT COUNT(*) c FROM ${t} WHERE class_id=?`)))
+    throw new HttpError(409, 'Cette classe a un historique (appels, cours, emplois du temps) : archivez-la.');
   if (n('SELECT COUNT(*) c FROM students WHERE class_id=?') || n('SELECT COUNT(*) c FROM enrollments WHERE class_id=?') || n('SELECT COUNT(*) c FROM assessments WHERE class_id=?'))
     throw new HttpError(409, 'Cette classe a des élèves, des inscriptions ou des évaluations : elle ne peut pas être supprimée.');
 };
@@ -336,6 +346,18 @@ RES.years.beforeDelete = (row) => {
   if (row.current) throw new HttpError(409, 'L\'année courante ne peut pas être supprimée.');
   if (db.prepare('SELECT COUNT(*) c FROM classes WHERE year_id=?').get(row.id).c) throw new HttpError(409, 'Cette année a des classes.');
 };
+/* Suppression refusée dès qu'un enregistrement porte un historique : les liens (parfois en cascade ou sans clé étrangère) sont préservés. */
+const protect = (resource, advice, checks) => {
+  RES[resource].beforeDelete = (row) => {
+    const found = checks.filter(([, table, column]) => db.prepare(`SELECT 1 FROM ${table} WHERE ${column}=?`).get(row.id)).map(([label]) => label);
+    if (found.length) throw new HttpError(409, `Suppression impossible, historique existant (${[...new Set(found)].join(', ')}) : ${advice}.`);
+  };
+};
+protect('teachers', 'désactivez la fiche', [['classes', 'classes', 'main_teacher_id'], ['affectations', 'class_subjects', 'teacher_id'], ['emploi du temps', 'timetable', 'teacher_id'],
+  ['évaluations', 'assessments', 'teacher_id'], ['appels', 'attendance', 'teacher_id'], ['appels', 'attendance_rolls', 'teacher_id'], ['cours', 'courses', 'teacher_id'], ['prêts', 'loans', 'teacher_id']]);
+protect('staff', 'désactivez la fiche', [['documents', 'documents', 'staff_id'], ['transport', 'drivers', 'staff_id'], ['prêts', 'loans', 'staff_id']]);
+protect('parents', 'conservez la fiche', [['élèves rattachés', 'student_parents', 'parent_id'], ['messages', 'messages', 'parent_id']]);
+protect('fee_plans', 'conservez le tarif', [['factures', 'invoices', 'fee_plan_id'], ['tarifs individuels', 'student_fees', 'fee_plan_id']]);
 Object.assign(RES.books, legacyBookRules);
 for (const [name, def] of Object.entries(RES)) { def.scope = (u) => scope(name, u); mountCrud(api, name, def); }
 

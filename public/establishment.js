@@ -12,17 +12,17 @@ const AR = {
   'Les notes et bulletins restent calculés par semestre.': 'تبقى النقط وبيانات النتائج محسوبة حسب الأسدس.', 'Confirmer pour': 'تأكيد بالنسبة إلى', 'Plus d’actions': 'إجراءات أخرى',
   'Niveaux et cycles': 'الأسلاك والمستويات', 'Cycle': 'السلك', 'Code': 'الرمز', 'Nom': 'الاسم', 'Ordre': 'الترتيب', 'Ajouter un niveau': 'إضافة مستوى', 'Supprimer': 'حذف', 'Préscolaire': 'التعليم الأولي',
   'Les filières se définissent sur les classes et les matières.': 'تحدد المسالك في الأقسام والمواد.', 'Jours d’ouverture et horaires': 'أيام العمل والتوقيت', 'Un créneau par ligne : 08:30-09:30 cours (ou pause, recreation)': 'حصة في كل سطر: 08:30-09:30 cours أو pause',
-  'Salles et capacités': 'القاعات وسعتها', 'Une salle par ligne : Salle 1 ; 30': 'قاعة في كل سطر: القاعة 1 ؛ 30', 'Vacances et jours fériés': 'العطل', 'Une période par ligne : Libellé ; AAAA-MM-JJ ; AAAA-MM-JJ': 'سطر لكل عطلة: التسمية ؛ البداية ؛ النهاية',
+  'Salles et capacités': 'القاعات وسعتها', 'Salle ; capacité ; campus ; bâtiment ; étage': 'القاعة ؛ السعة ؛ الموقع ؛ المبنى ؛ الطابق', 'Vacances et jours fériés': 'العطل', 'Une période par ligne : Libellé ; AAAA-MM-JJ ; AAAA-MM-JJ': 'سطر لكل عطلة: التسمية ؛ البداية ؛ النهاية',
   'Les périodes d’évaluation se configurent dans l’onglet Années scolaires.': 'تحدد فترات التقويم في تبويب السنوات الدراسية.',
   'Identité visuelle': 'الهوية البصرية', 'Couleur principale': 'اللون الرئيسي', 'En-tête des documents': 'ترويسة الوثائق', 'Pied de page des documents': 'تذييل الوثائق', 'Cachet (PNG ou JPEG, 95 Ko)': 'ختم المؤسسة', 'Langue par défaut': 'اللغة الافتراضية', 'Aperçu': 'معاينة', 'Retirer': 'إزالة',
   'Formats': 'الصيغ', 'Devise': 'العملة', 'Fuseau horaire': 'المنطقة الزمنية', 'Format des dates': 'صيغة التاريخ', 'Notation': 'التنقيط', 'Barème par défaut': 'السلم الافتراضي',
   'Configurer les mentions (Bulletins)': 'إعداد الميزات', 'Configurer les notifications (Messagerie)': 'إعداد الإشعارات', 'Modules facultatifs actifs': 'الوحدات الاختيارية المفعلة',
   'Bibliothèque': 'المكتبة', 'Transport': 'النقل', 'Discipline': 'الانضباط', 'E-learning': 'التعليم عن بعد', 'Visioconférence': 'الاجتماعات المرئية', 'Messagerie': 'المراسلة', 'Comptabilité': 'المحاسبة',
-  'Enregistré': 'تم الحفظ', 'Modifications non enregistrées. Quitter ?': 'توجد تعديلات غير محفوظة. هل تريد المغادرة؟',
+  'Enregistré': 'تم الحفظ', 'Code établissement': 'رمز المؤسسة', 'Modifications non enregistrées. Quitter ?': 'توجد تعديلات غير محفوظة. هل تريد المغادرة؟',
 };
 const TYPES = { maternelle: 'Maternelle', primaire: 'Primaire', college: 'Collège', lycee: 'Lycée', groupe: 'Groupe scolaire' };
 const CYCLES = { prescolaire: 'Préscolaire', primaire: 'Primaire', college: 'Collège', lycee: 'Lycée' };
-const MODULES = { library: 'Bibliothèque', transport: 'Transport', discipline: 'Discipline', elearning: 'E-learning', meetings: 'Visioconférence', messaging: 'Messagerie', accounting: 'Comptabilité' };
+const MODULES = { admissions: 'Admissions', library: 'Bibliothèque', transport: 'Transport', discipline: 'Discipline', elearning: 'E-learning', meetings: 'Visioconférence', messaging: 'Messagerie', accounting: 'Comptabilité' };
 
 export async function renderEstablishment(root, ctx) {
   const { h, api, fdate, pill, toast, ui, applyBranding } = ctx;
@@ -92,7 +92,7 @@ export async function renderEstablishment(root, ctx) {
     const logo = picture('Logo (PNG ou JPEG, 95 Ko)', data.branding.logo, () => brandSection.dirty());
     const saveSchool = async () => put('/school', Object.fromEntries(Object.entries(controls).map(([k, c]) => [k, c.value.trim()])));
     brandSection = section('Identité', 'Logo, nom et type de l’établissement', [logo, text('name', 'Nom en français'), text('name_ar', 'Nom en arabe'),
-      make('type', 'Type d’établissement', select([['', '—'], ...Object.entries(TYPES).map(([k, v]) => [k, tr(v)])], s.type ?? '')), text('director', 'Nom du directeur')],
+      make('type', 'Type d’établissement', select([['', '—'], ...Object.entries(TYPES).map(([k, v]) => [k, tr(v)])], s.type ?? '')), text('director', 'Nom du directeur'), data.code ? field('Code établissement', input('text', data.code, { readonly: true })) : ''],
     async () => { await saveSchool(); await put('/establishment/branding', { logo: logo.value() }); data.branding.logo = logo.value(); });
     return [brandSection,
       section('Coordonnées', '', [text('address', 'Adresse', 'text', true), text('city', 'Ville'), text('phone', 'Téléphone', 'tel'), text('whatsapp', 'WhatsApp', 'tel'), text('email', 'E-mail', 'email'), text('website', 'Site web', 'url')], saveSchool),
@@ -172,17 +172,18 @@ export async function renderEstablishment(root, ctx) {
 
     const days = [1, 2, 3, 4, 5, 6].map((d) => { const box = h('input', { type: 'checkbox' }); box.checked = (tt.days || [1, 2, 3, 4, 5, 6]).includes(d); return [d, box]; });
     const slots = area((tt.slots || []).map((s) => `${s.start}-${s.end} ${s.type}`).join('\n'), 8);
-    const rooms = area((tt.rooms || []).map((r) => `${r} ; ${data.general.rooms[r] || ''}`).join('\n'), 6);
+    const rooms = area((tt.rooms || []).map((r) => { const loc = data.general.locations?.[r] || {}; return [r, data.general.rooms[r] ?? '', loc.campus, loc.building, loc.floor].join(' ; '); }).join('\n'), 6);
     const holidays = area(data.general.holidays.map((x) => `${x.label} ; ${x.start} ; ${x.end}`).join('\n'), 6);
     const saveTimetable = async () => {
       const roomList = lines(rooms).map((l) => l.split(';').map((x) => x.trim()));
+      if (roomList.length > 200 || new Set(roomList.map(r => r[0])).size !== roomList.length || roomList.some(([name,cap,...location]) => !name || name.length > 40 || !/^\d{0,5}$/.test(cap || '') || location.length > 3 || location.some(v => v.length > 80))) throw new Error(tr('Salle ; capacité ; campus ; bâtiment ; étage'));
       await put('/timetable/config', { ...tt, days: days.filter(([, b]) => b.checked).map(([d]) => d), rooms: roomList.map((r) => r[0]),
         slots: lines(slots).map((l) => { const [time, type = 'cours'] = l.split(/\s+/); const [start, end] = time.split('-'); return { start, end, type }; }) });
-      data.general = await put('/establishment/general', { rooms: Object.fromEntries(roomList.map(([name, cap]) => [name, Number(cap) || 0])) });
+      data.general = await put('/establishment/general', { locations: roomList.map(([room,,campus = '',building = '',floor = '']) => ({room,campus,building,floor})), rooms: Object.fromEntries(roomList.map(([name, cap]) => [name, Number(cap) || 0])) });
     };
     return [levelBox,
       section('Jours d’ouverture et horaires', 'Un créneau par ligne : 08:30-09:30 cours (ou pause, recreation)', [h('div', { class: 'es-wide es-days' }, ...days.map(([d, box]) => h('label', { class: 'tt2-check' }, box, ' ', new Date(2024, 0, d).toLocaleDateString(lang() === 'ar' ? 'ar-MA' : 'fr-MA', { weekday: 'long' })))), field('Jours d’ouverture et horaires', slots, true)], saveTimetable),
-      section('Salles et capacités', 'Une salle par ligne : Salle 1 ; 30', [field('Salles et capacités', rooms, true)], saveTimetable),
+      section('Salles et capacités', 'Salle ; capacité ; campus ; bâtiment ; étage', [field('Salles et capacités', rooms, true)], saveTimetable),
       section('Vacances et jours fériés', 'Une période par ligne : Libellé ; AAAA-MM-JJ ; AAAA-MM-JJ', [field('Vacances et jours fériés', holidays, true)], async () => {
         data.general = await put('/establishment/general', { holidays: lines(holidays).map((l) => { const [label, start, end] = l.split(';').map((x) => x.trim()); return { label, start, end: end || start }; }) });
       }),

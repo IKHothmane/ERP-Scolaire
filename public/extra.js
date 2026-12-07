@@ -42,6 +42,12 @@ export default function register(L, PAGES, NAV) {
     await renderMessaging(root, { h, api, can, pill, toast, lang: L.lang, ui });
   };
 
+  /* ---------------- Admissions ---------------- */
+  PAGES.admissions = async (root) => {
+    const { renderAdmissions } = await import('/admissions.js');
+    await renderAdmissions(root, { h, api, can, pill, toast, ui, lang: L.lang });
+  };
+
   /* ---------------- Visioconférence ---------------- */
   PAGES.meetings = async (root, arg) => {
     const { renderMeetings } = await import('/meetings.js');
@@ -110,6 +116,7 @@ export default function register(L, PAGES, NAV) {
   /* ---------------- navigation ---------------- */
   const ALL = ['*'];
   NAV.push(
+    ['admissions', 'Admissions', ['admin', 'directeur', 'secretaire']],
     ['transport', 'Transport', ['admin', 'directeur', 'secretaire', 'comptable', 'parent', 'eleve']], ['discipline', 'Discipline', ['admin', 'directeur', 'secretaire', 'enseignant', 'parent', 'eleve']],
     ['elearning', 'E-learning', ALL], ['meetings', 'Visioconférence', ALL], ['messaging', 'Messagerie', ['admin', 'directeur', 'secretaire', 'comptable']],
     ['accounting', 'Comptabilité', ['admin', 'directeur', 'comptable']], ['documents', 'Documents', ['admin', 'directeur', 'secretaire', 'comptable', 'parent', 'eleve']],

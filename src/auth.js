@@ -77,6 +77,7 @@ export const PERMS = {
   level_subjects: { read: ['*'], write: ['admin', 'directeur'] },
   classes: { read: ['*'], write: ['admin', 'directeur', 'secretaire'] },
   students: { read: ['*'], write: ['admin', 'directeur', 'secretaire'] },
+  admissions: { read: ['admin', 'directeur', 'secretaire'], write: ['admin', 'directeur', 'secretaire'] },
   parents: { read: [...STAFF], write: ['admin', 'directeur', 'secretaire'] },
   teachers: { read: ['*'], write: ['admin', 'directeur'] },
   staff: { read: ['admin', 'directeur'], write: ['admin', 'directeur'] },

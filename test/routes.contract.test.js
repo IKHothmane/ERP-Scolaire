@@ -12,6 +12,12 @@ const src = files.map(read).join('\n');
 
 function currentRoutes() {
   const out = new Set();
+  // These modules register the same Express routes through local permission wrappers.
+  for (const file of ['library','discipline']) {
+    const wrapped = read('src/modules/' + file + '.js');
+    for (const m of wrapped.matchAll(/^\s*(get|post|put)\('([^']+)'/gm)) out.add(m[1].toUpperCase() + ' ' + m[2]);
+    for (const m of wrapped.matchAll(/^\s*endpoint\('(delete)','([^']+)'/gm)) out.add(m[1].toUpperCase() + ' ' + m[2]);
+  }
   for (const m of src.matchAll(/(?:api|router)\.(get|post|put|delete)\(\s*['`]([^'`]+)['`]/g)) out.add(`${m[1].toUpperCase()} ${m[2]}`);
   for (const m of src.matchAll(/mountCrud\(\s*(?:api|router)\s*,\s*'([a-z_]+)'/g)) out.add(`CRUD ${m[1]}`);
   const res = /const RES = \{([\s\S]*?)\n\};/.exec(read('src/api.js'));
