@@ -655,7 +655,9 @@ export async function renderTeachers(root, arg, ctx) {
       const more = iconButton('Ellipsis', tr('Plus d’actions'), () => openMenu(more, menuItems(teacher, more, { inDossier: true, after: refresh, goTab: (key) => show(key) })));
       head.replaceChildren(avatar(teacher, true), h('div', { class: 'who' }, h('h2', {}, fullName(teacher)),
         h('div', { class: 'meta' }, subjectById.get(teacher.subject_id) ? h('span', {}, subjectById.get(teacher.subject_id).name) : '', teacher.phone ? h('span', { dir: 'ltr' }, teacher.phone) : '', teacher.email ? h('span', {}, teacher.email) : '', statusPill(teacher))),
-        canWrite ? uiButton('Pencil', tr('Modifier'), () => openForm(teacher, refresh)) : '', canWrite ? uiButton('School', tr('Affecter des matières et classes'), () => openAssign(teacher, refresh)) : '', more);
+        canWrite ? uiButton('Pencil', tr('Modifier'), () => openForm(teacher, refresh)) : '', canWrite ? uiButton('School', tr('Affecter des matières et classes'), () => openAssign(teacher, refresh)) : '',
+        can('admin', 'directeur', 'secretaire') ? h('a', { class: 'ui-link', href: '#library/teacher-' + id },
+          lang() === 'ar' ? 'إعارات المكتبة' : 'Prêts de bibliothèque') : '', more);
     };
     async function refresh() {
       try { const latest = await api(`/teachers/${id}`); teacher = latest; const at = teachers.findIndex((t) => t.id === id); if (at >= 0) teachers[at] = latest; } catch { /* conservé */ }

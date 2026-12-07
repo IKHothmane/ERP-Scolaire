@@ -5,7 +5,7 @@ const PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const escape = (value) => String(value).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '')
   .replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]);
 
-export function exportWorkbook(rows, title, rtl) {
+export function exportWorkbook(rows, title, rtl, filename = 'tableau-de-bord.xlsx') {
   const sheetRows = rows.map((row, index) => '<row r="' + (index + 1) + '">' +
     row.map((cell, column) => {
       const ref = String.fromCharCode(65 + column) + (index + 1);
@@ -25,7 +25,7 @@ export function exportWorkbook(rows, title, rtl) {
   const url = URL.createObjectURL(new Blob([archive], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'tableau-de-bord.xlsx';
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

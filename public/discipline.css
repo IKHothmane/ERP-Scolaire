@@ -1,0 +1,33 @@
+.discipline-stage{margin-block-start:12px;min-width:0}
+.discipline-stack{display:grid;gap:12px;min-width:0}
+.discipline-stack>.st-panel{margin:0}
+.discipline-filters{align-items:end}
+.discipline-filters label,.discipline-grid label{display:grid;gap:4px;margin:0}
+.discipline-filters input[type=date]{width:auto}
+.discipline-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.discipline-report-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.discipline-report-grid>.st-panel{margin:0;min-width:0}
+.discipline-link{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:start}
+.discipline-link:hover,.discipline-link:focus-visible{background:none;color:var(--brand);text-decoration:underline}
+.discipline-name{color:var(--brand);font-weight:650}
+.discipline-fieldset{min-width:0;border:1px solid var(--line);border-radius:6px;padding:9px 12px}
+.discipline-fieldset>.ui-button{margin-block-start:8px}
+.discipline-selected{display:flex;flex-wrap:wrap;gap:5px;margin-block-start:8px}
+.discipline-selected .pill{display:inline-flex;align-items:center;gap:5px}
+.discipline-selected .icon-button{width:22px;height:22px;min-height:22px;border:0;background:transparent}
+.discipline-selected .icon-button svg{width:14px;height:14px}
+.discipline-check{display:flex;gap:6px;align-items:center}
+.discipline-check input{width:auto;accent-color:var(--brand)}
+.discipline-pairs{margin:0;display:grid;gap:0}
+.discipline-pairs>div{display:grid;grid-template-columns:minmax(108px,.8fr) minmax(0,1fr);gap:8px;padding:8px 0;border-block-end:1px solid var(--line)}
+.discipline-pairs>div:last-child{border:0}
+.discipline-pairs dt{color:var(--mut)}
+.discipline-pairs dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.discipline-text{white-space:pre-wrap;overflow-wrap:anywhere;min-width:135px}
+.discipline-meter{display:flex;align-items:center;gap:8px;min-width:80px}
+.discipline-meter b{min-width:2ch;text-align:end}
+@media(max-width:640px){
+  .discipline-grid,.discipline-report-grid{grid-template-columns:minmax(0,1fr)}
+  .discipline-filters label{flex:1;min-width:105px}
+  .discipline-filters select,.discipline-filters input[type=date]{width:100%}
+}

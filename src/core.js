@@ -98,7 +98,8 @@ export function mountCrud(router, name, def) {
   });
 
   if (!def.pk) {
-    router.get(`/${name}/:id`, (req, res) => {
+    router.get(`/${name}/:id`, (req, res, next) => {
+      if (!/^\d+$/.test(req.params.id)) return next(); // laisse passer les sous-routes (/timetable/config…)
       if (!can(req.user, name, 'read')) return err(res, 403, 'Accès refusé');
       const sc = def.scope ? def.scope(req.user) : null;
       const row = db.prepare(`SELECT * FROM ${def.table} WHERE id=?${sc ? ' AND ' + sc.where : ''}`).get(Number(req.params.id), ...(sc ? sc.params : []));
@@ -120,7 +121,8 @@ export function mountCrud(router, name, def) {
         res.status(201).json({ id });
       } catch (e) { sendErr(res, e); }
     });
-    router.put(`/${name}/:id`, (req, res) => {
+    router.put(`/${name}/:id`, (req, res, next) => {
+      if (!/^\d+$/.test(req.params.id)) return next(); // laisse passer les sous-routes (/timetable/config…)
       if (!can(req.user, name, 'write')) return err(res, 403, 'Accès refusé');
       try {
         const id = Number(req.params.id);
@@ -137,7 +139,8 @@ export function mountCrud(router, name, def) {
         res.json({ ok: true });
       } catch (e) { sendErr(res, e); }
     });
-    router.delete(`/${name}/:id`, (req, res) => {
+    router.delete(`/${name}/:id`, (req, res, next) => {
+      if (!/^\d+$/.test(req.params.id)) return next(); // laisse passer les sous-routes (/timetable/config…)
       if (!can(req.user, name, 'write')) return err(res, 403, 'Accès refusé');
       try {
         const id = Number(req.params.id);

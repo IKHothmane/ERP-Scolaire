@@ -8,6 +8,7 @@ import { seed } from './seed.js';
 import { backfillAccounting } from './modules/accounting.js';
 import { makeBackup, listBackups } from './backup.js';
 import { purgeExpiredSessions } from './auth.js';
+import { processLibraryNotices } from './modules/library.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const app = express();
@@ -60,6 +61,8 @@ if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
 backfillAccounting();
 purgeExpiredSessions();
 setInterval(purgeExpiredSessions, 3600e3).unref();
+const libraryNotices = () => processLibraryNotices().catch((e) => console.error('Notifications bibliothèque :', e.message));
+setInterval(libraryNotices, 5 * 60e3).unref();
 
 // sauvegarde automatique : au démarrage si la dernière a plus de 24 h, puis contrôle toutes les heures
 const autoBackup = () => {
@@ -71,6 +74,16 @@ const autoBackup = () => {
 };
 if (!process.env.NO_AUTO_BACKUP) { autoBackup(); setInterval(autoBackup, 3600e3).unref(); }
 
+// Protect existing events on the application's SQLite connection.
+db.exec(`
+  CREATE TEMP TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON main.audit_log
+  BEGIN SELECT RAISE(ABORT, 'Journal en lecture seule'); END;
+  CREATE TEMP TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON main.audit_log
+  BEGIN SELECT RAISE(ABORT, 'Journal en lecture seule'); END;
+  CREATE TEMP TRIGGER IF NOT EXISTS audit_no_replace BEFORE INSERT ON main.audit_log
+  WHEN EXISTS (SELECT 1 FROM audit_log WHERE id = NEW.id)
+  BEGIN SELECT RAISE(ABORT, 'Événement existant'); END;
+`);
 app.listen(port, bindHost, (e) => {
   if (e) {
     console.error(e.code === 'EADDRINUSE' ? `Port ${port} déjà utilisé : l'application tourne probablement déjà sur http://localhost:${port}.` : `Démarrage impossible : ${e.message}`);

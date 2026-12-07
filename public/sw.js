@@ -1,7 +1,7 @@
 /* Service worker : met en cache uniquement la coque de l'application (jamais /api, jamais de données). */
-const CACHE = 'erp-shell-v2';
-const SHELL = ['/', '/app.js', '/extra.js', '/style.css', '/workspace.css', '/workspace.js', '/dashboard.js', '/workbook.js',
-  '/manifest.json', '/icon-192.png', '/vendor/lucide.js', '/vendor/chart.js', '/vendor/fflate.js',
+const CACHE = 'erp-shell-v21';
+const SHELL = ['/', '/app.js', '/extra.js', '/elearning.js', '/elearning.css', '/meetings.js', '/meetings.css', '/import.js', '/users.js', '/establishment.js', '/establishment.css', '/style.css', '/workspace.css', '/students.css', '/ui.css', '/ui.js', '/csv.js', '/workspace.js', '/dashboard.js', '/workbook.js', '/document-center.js', '/documents.css', '/attendance.js', '/grades.js', '/finance.js', '/accounting.js', '/transport.js', '/documents.js', '/messaging.js',
+  '/bulletins.js', '/bulletins.css', '/library.js', '/library.css', '/discipline.js', '/discipline.css', '/vendor/qrcodegen.js', '/manifest.json', '/icon-192.png', '/vendor/lucide.js', '/vendor/chart.js', '/vendor/fflate.js',
   '/vendor/inter-latin-wght-normal.woff2',
   ...[400, 500, 600, 700].map((weight) => '/vendor/ibm-plex-sans-arabic-arabic-' + weight + '-normal.woff2')];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });

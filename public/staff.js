@@ -557,7 +557,9 @@ export async function renderStaff(root, arg, ctx) {
       const more = iconButton('Ellipsis', tr('Plus d’actions'), () => openMenu(more, menuItems(member, more, { inDossier: true, after: refresh, goTab: (key) => show(key) })));
       head.replaceChildren(avatar(member, true), h('div', { class: 'who' }, h('h2', {}, fullName(member)),
         h('div', { class: 'meta' }, member.position ? h('span', {}, member.position) : '', member.phone ? h('span', { dir: 'ltr' }, member.phone) : '', member.email ? h('span', {}, member.email) : '', statusPill(member))),
-        canWrite ? uiButton('Pencil', tr('Modifier'), () => openForm(member, refresh)) : '', more);
+        canWrite ? uiButton('Pencil', tr('Modifier'), () => openForm(member, refresh)) : '',
+        canWrite ? h('a', { class: 'ui-link', href: '#library/staff-' + id },
+          lang() === 'ar' ? 'إعارات المكتبة' : 'Prêts de bibliothèque') : '', more);
     };
     async function refresh() {
       try { const latest = await api(`/staff/${id}`); member = latest; const at = staff.findIndex((s) => s.id === id); if (at >= 0) staff[at] = latest; } catch { /* conservé */ }

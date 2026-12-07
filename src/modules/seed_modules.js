@@ -1,7 +1,7 @@
 // Données de démonstration FICTIVES pour les modules ajoutés (transport, discipline, e-learning, visio, comptabilité).
 import { db } from '../db.js';
 import { createExpense, accountByCode } from './accounting.js';
-import { INCIDENT_KINDS } from './school_life.js';
+const INCIDENT_KINDS = ['retard_repete', 'comportement', 'violence', 'triche', 'degradation', 'absence_injustifiee', 'telephone', 'autre'];
 
 function rng(seed) { let a = seed >>> 0; return () => { a += 0x6D2B79F5; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const r = rng(777);
@@ -28,7 +28,7 @@ export function seedModules() {
     const route = routes[k % 3]; const stops = db.prepare('SELECT id FROM route_stops WHERE route_id=?').all(route);
     db.prepare('INSERT OR IGNORE INTO transport_subs(student_id,route_id,stop_id) VALUES (?,?,?)').run(sid, route, pick(stops).id);
   });
-  vehicles.forEach((v, i) => db.prepare('INSERT INTO gps_positions(vehicle_id,lat,lng,speed) VALUES (?,?,?,?)').run(v, 33.575 + i * 0.015, -7.62 + i * 0.01, int(0, 40))); // positions SIMULÉES
+  vehicles.forEach(() => int(0, 40)); // aucune position GPS simulée (la suite pseudo-aléatoire reste identique)
 
   /* discipline */
   const descr = { retard_repete: 'Retards répétés ce mois-ci', comportement: 'Perturbation du cours', violence: 'Altercation dans la cour', triche: 'Triche lors d\'un contrôle', degradation: 'Dégradation de matériel', absence_injustifiee: 'Absences non justifiées', telephone: 'Téléphone utilisé en classe', autre: 'Incident divers' };

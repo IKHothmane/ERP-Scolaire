@@ -1,0 +1,39 @@
+.library-stage{margin-block-start:12px;min-width:0}
+.library-stack,.library-picker{display:grid;gap:12px;min-width:0}
+.library-stack>.st-panel{margin:0}
+.library-filters{align-items:end}
+.library-filters label,.library-picker label,.library-form-grid label{display:grid;gap:4px;margin:0}
+.library-filters select{min-width:105px}
+.library-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.library-link{background:none;border:none;color:inherit;text-align:start;font:inherit;padding:0}
+.library-link:hover,.library-link:focus-visible{background:none;color:var(--brand);text-decoration:underline}
+.library-title{color:var(--brand);font-weight:650}
+.library-cover-preview{display:flex;gap:10px;align-items:center}
+.library-cover-preview:empty{display:none}
+.library-cover-preview img,.library-book-info img{width:76px;height:100px;object-fit:contain;border:1px solid var(--line);border-radius:6px}
+.library-book-info{display:flex;align-items:flex-start;gap:14px}
+.library-book-info .library-info{flex:1;min-width:0}
+.library-info{display:grid;gap:0;margin:0}
+.library-info>div{display:grid;grid-template-columns:minmax(100px,.8fr) minmax(0,1fr);gap:10px;padding:7px 0;border-block-end:1px solid var(--line)}
+.library-info>div:last-child{border-block-end:0}
+.library-info dt{color:var(--mut)}
+.library-info dd{margin:0;overflow-wrap:anywhere}
+.library-channels{display:flex;gap:12px;flex-wrap:wrap;border:1px solid var(--line);border-radius:6px}
+.library-check{display:flex;gap:6px;align-items:center;margin:0}
+.library-check input{width:auto;accent-color:var(--brand)}
+.library-labels{display:grid;grid-template-columns:repeat(auto-fit,minmax(58mm,1fr));gap:4mm}
+.library-barcode-label{display:grid;gap:2mm;text-align:center;justify-items:center;padding:3mm;border:1px solid #E0E4E9;border-radius:6px;font-size:10px;break-inside:avoid}
+.library-barcode-label svg{width:100%;max-width:67mm;background:#fff;shape-rendering:crispEdges}
+.library-print-report h1,.library-receipt h1{color:var(--brand);font-size:19px}
+.library-print-report .st-table-wrap{max-height:none;overflow:visible}
+@media(max-width:600px){
+  .library-form-grid{grid-template-columns:minmax(0,1fr)}
+  .library-filters label{flex:1;min-width:110px}
+  .library-book-info{flex-direction:column}
+  .library-book-info .library-info{width:100%}
+}
+@media print{
+  .library-print-report tr{break-inside:avoid}
+  .library-print-report thead{display:table-header-group}
+  .library-labels{grid-template-columns:repeat(3,minmax(0,1fr))}
+}

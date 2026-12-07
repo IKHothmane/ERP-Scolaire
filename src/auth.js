@@ -20,10 +20,11 @@ export function verifyPassword(pw, stored) {
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 
-export function createSession(userId) {
+export function createSession(userId, userAgent = null) {
   const token = crypto.randomBytes(32).toString('base64url');
-  db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at) VALUES (?,?,?)')
-    .run(sha(token), userId, Date.now() + SESSION_TTL_MS);
+  const now = Date.now();
+  db.prepare('INSERT INTO sessions(token_hash,user_id,expires_at,user_agent,created_at,last_seen) VALUES (?,?,?,?,?,?)')
+    .run(sha(token), userId, now + SESSION_TTL_MS, userAgent ? String(userAgent).slice(0, 300) : null, now, now);
   return token;
 }
 
@@ -33,10 +34,11 @@ export function destroySession(token) {
 
 export function userFromToken(token) {
   if (!token) return null;
-  const row = db.prepare(`SELECT u.id,u.email,u.name,u.role,u.ref_id,u.locale,s.expires_at
+  const row = db.prepare(`SELECT u.id,u.email,u.name,u.role,u.ref_id,u.locale,u.profile,u.restrictions,u.must_change,s.expires_at,s.last_seen
     FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND u.active=1`).get(sha(token));
   if (!row) return null;
   if (row.expires_at < Date.now()) { destroySession(token); return null; }
+  if (!(Date.now() - row.last_seen < 60000)) db.prepare('UPDATE sessions SET last_seen=? WHERE token_hash=?').run(Date.now(), sha(token));
   return row;
 }
 
@@ -111,9 +113,21 @@ export function can(user, resource, action) {
   return roles.includes('*') || roles.includes(user.role);
 }
 
+// Omit credential fields at every nesting level, including historical detail on read.
+const credentialKey = /passw|passwd|pwd|mot.?de.?passe|token|secret|credential|authorization|cookie|api.?key|private.?key|session.?id|hash|signature.?data|otp|recovery.?code/i;
+function auditValue(key, value) {
+  if (credentialKey.test(key)) return undefined;
+  if (typeof value === 'string' && /-----BEGIN .*PRIVATE KEY|Bearer\s+\S+|(?:password|token|secret|api[_-]?key)\s*[:=]|eyJ[\w-]+\.eyJ/i.test(value)) return undefined;
+  return value;
+}
+export function readAuditDetail(raw) {
+  if (!raw) return null;
+  try { return JSON.parse(JSON.stringify(JSON.parse(raw), auditValue)); } catch { return null; }
+}
+
 export function audit(user, action, entity, entityId, detail) {
   db.prepare('INSERT INTO audit_log(user_id,action,entity,entity_id,detail) VALUES (?,?,?,?,?)')
-    .run(user?.id ?? null, action, entity ?? null, entityId ?? null, detail ? JSON.stringify(detail).slice(0, 1000) : null);
+    .run(user?.id ?? null, action, entity ?? null, entityId ?? null, detail ? JSON.stringify(detail, auditValue) ?? null : null);
 }
 
 /** Student ids a user may see (null = all). */

@@ -187,3 +187,11 @@ time{color:var(--mut);font-size:11px}
   .chart-frame{height:125px}
   .content{padding:0}
 }
+
+/* Import des élèves */
+.im-drop{display:flex;flex-direction:column;align-items:center;gap:8px;border:1px dashed var(--line);border-radius:var(--radius);background:var(--card);padding:28px;text-align:center}
+.im-drop.over{border-color:var(--brand)}
+.im-steps{display:flex;flex-wrap:wrap;gap:16px;margin-block:8px;color:var(--mut)}
+.im-steps [aria-current=step]{color:var(--brand);font-weight:700}
+.im-map{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px 16px}
+.im-bar{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;margin-block:10px}

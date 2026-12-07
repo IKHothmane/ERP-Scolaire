@@ -1,87 +1,84 @@
-import crypto from 'node:crypto';
-import PDFDocument from 'pdfkit';
+import { branding } from './establishment.js';
 import { db } from '../db.js';
 import { can, audit, verifyPassword, visibleStudentIds } from '../auth.js';
 import { err, today } from '../core.js';
-import { bulletin } from '../grades.js';
+import { bulletinFamily, publishedBulletin, savedBulletin, previewBulletin, verificationOrigin } from './bulletins.js';
+import { bulletinPdf } from './bulletin-pdf.js';
 
-const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
+import { makeLimiter } from '../ratelimit.js';
+import { registerDocumentCenter, signerAllowed, mayRecord } from './document-center.js';
+import { archiveExternal, digest, documentOrigin, drawVerification, frozenBulletin, pdfBytes } from './document-pdf.js';
 const fdate = (d) => (d ? d.split('-').reverse().join('/') : '');
 const money = (n) => `${(Number(n) || 0).toFixed(2).replace('.', ',')} MAD`;
 const MAX_SIG = 300_000;
+const METHOD = { especes: 'Espèces', cheque: 'Chèque', virement: 'Virement', carte: 'Carte bancaire', autre: 'Autre' };
 
 function school() { return db.prepare('SELECT * FROM school WHERE id=1').get() || { name: 'École' }; }
-function directorSignature() {
-  const r = db.prepare(`SELECT s.image, u.name FROM signatures s JOIN users u ON u.id=s.user_id WHERE u.active=1 ORDER BY (u.role='directeur') DESC, (u.role='admin') DESC LIMIT 1`).get();
-  if (!r) return null;
-  const m = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(r.image);
-  return m ? { buf: Buffer.from(m[1], 'base64'), name: r.name } : null;
-}
-
-function registerDocument(type, studentId, payload, label, userId) {
-  const hash = sha(JSON.stringify(payload));
-  const found = db.prepare('SELECT * FROM documents WHERE type=? AND student_id IS ? AND hash=?').get(type, studentId, hash);
-  if (found) return found;
-  const code = crypto.randomBytes(6).toString('hex').toUpperCase().replace(/(.{4})(.{4})(.{4})/, '$1-$2-$3');
-  const sig = directorSignature();
-  const r = db.prepare('INSERT INTO documents(code,type,student_id,issued_on,issued_by,hash,label,signed) VALUES (?,?,?,?,?,?,?,?)').run(code, type, studentId, today(), userId, hash, label, sig ? 1 : 0);
-  return db.prepare('SELECT * FROM documents WHERE id=?').get(Number(r.lastInsertRowid));
-}
-
 function header(doc, sc, title) {
-  doc.fontSize(17).fillColor('#1d3fa8').text(sc.name, { align: 'center' });
+  const brand = branding();
+  if (brand.logo) { try { doc.image(Buffer.from(brand.logo.split(',')[1], 'base64'), 50, 40, { fit: [55, 49] }); doc.y = 50; doc.x = 50; } catch { /* logo illisible */ } }
+  doc.fontSize(17).fillColor('#183E65').text(sc.name, { align: 'center' });
   doc.fontSize(9).fillColor('#555').text([sc.address, sc.city, sc.phone, sc.email].filter(Boolean).join(' · '), { align: 'center' });
   if (sc.ice) doc.text(`ICE : ${sc.ice}`, { align: 'center' });
-  doc.moveDown(0.8).moveTo(50, doc.y).lineTo(545, doc.y).strokeColor('#2f5bea').lineWidth(1.5).stroke().moveDown(0.8);
+  doc.moveDown(0.8).moveTo(50, doc.y).lineTo(545, doc.y).strokeColor('#183E65').lineWidth(1.5).stroke().moveDown(0.8);
+  if (brand.header) doc.fontSize(9).fillColor('#555').text(brand.header, { align: 'center' }).moveDown(0.5);
   doc.fontSize(15).fillColor('#000').text(title, { align: 'center' }).moveDown(0.8);
 }
-function footer(doc, d, signedBy) {
-  const sig = directorSignature();
-  doc.moveDown(1.5);
-  const y = doc.y;
-  doc.fontSize(10).fillColor('#000').text(`Fait à ${school().city || '—'}, le ${fdate(today())}`, 50, y);
-  doc.text(signedBy || 'La Direction', 380, y);
-  if (sig) { try { doc.image(sig.buf, 380, y + 14, { fit: [150, 60] }); } catch { /* signature illisible */ } }
-  doc.fontSize(8).fillColor('#666').text(`Document n° ${d.code} — vérifiable sur la page /verify.html avec ce code. Cachet numérique simple (empreinte ${d.hash.slice(0, 12)}…), `
-    + 'sans valeur de signature électronique qualifiée.', 50, 760, { width: 495, align: 'center' });
+function footer(doc,code,origin,signedBy) {
+  if(doc.y>685)doc.addPage();
+  doc.moveDown(1.2).fontSize(10).fillColor('#17212E').text(signedBy || 'La Direction').moveDown(0.5);
+  if(branding().footer) doc.fontSize(8).fillColor('#667085').text(branding().footer).moveDown(0.5);
+  if(code) drawVerification(doc,code,origin);
+  else doc.fontSize(8).fillColor('#667085').text('Aper?u de travail');
 }
-function stream(res, name, build) {
-  res.setHeader('Content-Type', 'application/pdf');
-  res.setHeader('Content-Disposition', `inline; filename="${name}"`);
-  const doc = new PDFDocument({ size: 'A4', margin: 50, info: { Title: name, Producer: 'ERP Scolaire' } });
-  doc.pipe(res); build(doc); doc.end();
+async function stored(req,res,options,build) {
+  const origin=documentOrigin(req);
+  if(options.preview) return res.set('Cache-Control','private, no-store').type('pdf').send(await pdfBytes((doc)=>build(doc,null,origin)));
+  const doc=await archiveExternal({...options,user:req.user,origin,build});
+  if(doc.workflow==='revoked')return err(res,410,'Document r?voqu?');
+  res.set('Cache-Control','private, no-store').type('pdf').send(Buffer.from(doc.pdf));
 }
 const studentAllowed = (user, id) => { const ids = visibleStudentIds(user); return ids === null || ids.includes(id); };
 
 export function registerDocumentsPublic(api) {
-  const hits = new Map();
-  api.get('/verify/:code', (req, res) => {
-    const k = req.ip; const h = hits.get(k) || { n: 0, t: Date.now() };
-    if (Date.now() - h.t > 60000) { h.n = 0; h.t = Date.now(); }
-    if (++h.n > 30) return err(res, 429, 'Trop de requêtes');
-    hits.set(k, h);
-    const d = db.prepare(`SELECT d.type, d.issued_on, d.signed, d.label, s.first_name, s.last_name, s.birth_date FROM documents d LEFT JOIN students s ON s.id=d.student_id WHERE d.code=?`).get(String(req.params.code).toUpperCase().slice(0, 20));
-    if (!d) return res.json({ valid: false });
-    res.json({ valid: true, type: d.type, label: d.label, issued_on: d.issued_on, school: school().name, signed_with_director_signature: !!d.signed,
-      student: d.last_name ? `${d.last_name[0]}. ${d.first_name[0]}. (né(e) en ${String(d.birth_date || '').slice(0, 4) || '—'})` : null });
+  const limit = makeLimiter({max:30,windowMs:60000});
+  api.get('/verify/:code',(req,res)=>{
+    res.set('Cache-Control','no-store');
+    if(limit.blocked(req.ip))return err(res,429,'Trop de requ?tes');
+    limit.hit(req.ip);
+    const code=String(req.params.code).trim().toUpperCase();
+    const hash=String(req.query.sha256||'').toLowerCase();
+    if(hash&&!/^[a-f0-9]{64}$/.test(hash))return err(res,400,'Empreinte invalide');
+    if(!/^(?:[A-F0-9]{32}|[A-F0-9]{4}(?:-[A-F0-9]{4}){2})$/.test(code))return res.json({valid:false,status:'missing'});
+    const d=db.prepare("SELECT type,issued_on,signed,pdf_hash,workflow FROM documents WHERE code=? AND (workflow IN ('issued','revoked') OR (workflow='archived' AND (pdf IS NOT NULL OR snapshot IS NULL)))").get(code);
+    const b=!d&&db.prepare('SELECT date(published_at) issued_on,revoked_at,pdf_hash FROM bulletin_publications WHERE code=?').get(code);
+    if(!d&&!b)return res.json({valid:false,status:'missing'});
+    const item=d||b,revoked=d?.workflow==='revoked'||!!b?.revoked_at;
+    const fingerprint=item.pdf_hash||(hash&&d?db.prepare('SELECT pdf FROM documents WHERE code=?').get(code)?.pdf:null);
+    const expected=typeof fingerprint==='string'?fingerprint:fingerprint?digest(fingerprint):null;
+    return res.json({valid:!revoked,status:revoked?'revoked':'authentic',type:d?.type||'bulletin',
+      issued_on:item.issued_on,school:school().name,signed_with_director_signature:!!d?.signed,
+      integrity:hash&&expected?hash===expected:null});
   });
 }
-
 export function registerDocuments(api) {
+  registerDocumentCenter(api);
   /* ---- signature manuscrite numérisée de la direction ---- */
   api.get('/signature', (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!signerAllowed(req.user)) return err(res, 403, 'Acc?s refus?');
     const s = db.prepare('SELECT image, updated_at FROM signatures WHERE user_id=?').get(req.user.id);
     res.json(s ? { exists: true, ...s } : { exists: false });
   });
   api.put('/signature', (req, res) => {
     if (!['admin', 'directeur'].includes(req.user.role)) return err(res, 403, 'Accès refusé');
     const img = String(req.body?.image || '');
-    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(img) || img.length > MAX_SIG) return err(res, 400, 'Image PNG invalide ou trop lourde');
+    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(img) || img.length > MAX_SIG || Buffer.from(img.split(',')[1] || '', 'base64').subarray(0,8).toString('hex') !== '89504e470d0a1a0a') return err(res, 400, 'Image PNG invalide ou trop lourde');
     db.prepare(`INSERT INTO signatures(user_id,image,updated_at) VALUES (?,?,datetime('now')) ON CONFLICT(user_id) DO UPDATE SET image=excluded.image, updated_at=excluded.updated_at`).run(req.user.id, img);
     audit(req.user, 'signature', 'users', req.user.id);
     res.json({ ok: true });
   });
-  api.delete('/signature', (req, res) => { db.prepare('DELETE FROM signatures WHERE user_id=?').run(req.user.id); res.json({ ok: true }); });
+  api.delete('/signature', (req, res) => { if (!signerAllowed(req.user)) return err(res, 403, 'Acc?s refus?'); audit(req.user, 'remove-signature', 'documents', null); db.prepare('DELETE FROM signatures WHERE user_id=?').run(req.user.id); res.json({ ok: true }); });
 
   /* ---- accusé de réception du bulletin par le parent (mot de passe re-saisi) ---- */
   api.get('/bulletin-acks', (req, res) => {
@@ -96,84 +93,123 @@ export function registerDocuments(api) {
     if (![0, 1, 2].includes(sem) || !studentAllowed(req.user, sid)) return err(res, 403, 'Accès refusé');
     const u = db.prepare('SELECT password_hash FROM users WHERE id=?').get(req.user.id);
     if (!verifyPassword(String(password || ''), u.password_hash)) return err(res, 400, 'Mot de passe incorrect');
+    if (!publishedBulletin(req.user, sid, sem, null)) return err(res, 404, 'Bulletin indisponible');
     db.prepare('INSERT OR REPLACE INTO bulletin_acks(student_id,semester,user_id,ip) VALUES (?,?,?,?)').run(sid, sem, req.user.id, req.ip);
     audit(req.user, 'ack-bulletin', 'students', sid, { semester: sem });
     res.json({ ok: true });
   });
 
   /* ---- PDF : bulletin ---- */
-  api.get('/pdf/bulletin/:studentId', (req, res) => {
+  api.get('/pdf/bulletin/:studentId', async (req, res) => {
     const sid = Number(req.params.studentId), sem = Number(req.query.semester ?? 1);
-    if (!studentAllowed(req.user, sid)) return err(res, 403, 'Accès refusé');
+    if (!studentAllowed(req.user, sid)) return err(res, 403, 'Acc?s refus?');
     if (![0, 1, 2].includes(sem)) return err(res, 400, 'Semestre invalide');
-    const b = bulletin(sid, sem);
-    if (!b) return err(res, 404, 'Bulletin indisponible');
-    const d = registerDocument('bulletin', sid, b, `Bulletin ${sem === 0 ? 'annuel' : 'semestre ' + sem}`, req.user.id);
-    const sc = school();
-    stream(res, `bulletin-${b.student.last_name}-${sem}.pdf`, (doc) => {
-      header(doc, sc, sem === 0 ? `Bulletin annuel — ${b.year}` : `Bulletin du semestre ${sem} — ${b.year}`);
-      doc.fontSize(11).text(`${b.student.last_name} ${b.student.first_name}`, { continued: true }).fontSize(10).fillColor('#444').text(`   Classe ${b.class} · ${b.level} · Massar ${b.student.massar || '—'}`);
-      doc.moveDown(0.6);
-      const x = [50, 250, 300, 390, 470]; let y = doc.y;
-      doc.fontSize(9).fillColor('#000');
-      ['Matière', 'Coef.', 'Moyenne /20', 'Moy. classe', 'Enseignant'].forEach((t, i) => doc.text(t, x[i], y, { width: i === 0 ? 190 : 90, lineBreak: false }));
-      y += 16; doc.moveTo(50, y - 3).lineTo(545, y - 3).strokeColor('#999').lineWidth(0.5).stroke();
-      for (const l of b.lines) {
-        doc.text(l.subject, x[0], y, { width: 190, lineBreak: false }); doc.text(String(l.coef), x[1], y, { lineBreak: false });
-        doc.text(l.average == null ? '—' : l.average.toFixed(2), x[2], y, { lineBreak: false }); doc.text(l.class_average == null ? '—' : l.class_average.toFixed(2), x[3], y, { lineBreak: false });
-        doc.text((l.teacher || '').slice(0, 22), x[4], y, { lineBreak: false }); y += 16;
-      }
-      doc.moveTo(50, y).lineTo(545, y).stroke(); y += 8;
-      doc.fontSize(11).text(`Moyenne générale : ${b.general == null ? '—' : b.general.toFixed(2)} / 20      Rang : ${b.rank ? `${b.rank}/${b.class_size}` : '—'}      Mention : ${b.mention || '—'}`, 50, y);
-      y += 20; doc.fontSize(9).fillColor('#444').text(`Classe : moyenne ${b.class_average ?? '—'} · max ${b.class_max ?? '—'} · min ${b.class_min ?? '—'}`, 50, y);
-      y += 14; doc.text(`Assiduité : ${b.attendance.absences} absence(s) dont ${b.attendance.justified} justifiée(s) · ${b.attendance.retards} retard(s)`, 50, y);
-      if (b.decision) { y += 14; doc.fillColor('#000').text(`Décision : ${b.decision}`, 50, y); }
-      doc.y = y + 20; footer(doc, d, 'Le Directeur');
-    });
+    const year = req.query.year_id ? Number(req.query.year_id) : null;
+    if (year != null && (!Number.isSafeInteger(year) || year < 1)) return err(res, 400, 'Ann?e scolaire invalide');
+    const report = savedBulletin(req.user, sid, sem, year) ||
+      (!bulletinFamily(req.user) && previewBulletin(sid, sem, year));
+    if (!report) return err(res, 404, 'Bulletin indisponible');
+    const pdf = await frozenBulletin(report, verificationOrigin(req), () => bulletinPdf([report], verificationOrigin(req)));
+    res.set('Cache-Control', 'private, no-store').type('pdf').send(pdf);
   });
 
   /* ---- PDF : attestation de scolarité ---- */
-  api.get('/pdf/attestation/:studentId', (req, res) => {
+  api.get('/pdf/attestation/:studentId', async (req, res) => {
     const sid = Number(req.params.studentId);
     if (!studentAllowed(req.user, sid)) return err(res, 403, 'Accès refusé');
     const s = db.prepare(`SELECT s.*, c.name AS class_name, l.name AS level_name, y.label AS year FROM students s LEFT JOIN classes c ON c.id=s.class_id LEFT JOIN levels l ON l.id=c.level_id LEFT JOIN years y ON y.id=c.year_id WHERE s.id=?`).get(sid);
     if (!s) return err(res, 404, 'Élève introuvable');
     if (s.status !== 'inscrit') return err(res, 400, 'Attestation réservée aux élèves inscrits');
     const dir = db.prepare("SELECT first_name || ' ' || last_name AS n FROM staff WHERE position='Directeur' AND active=1 LIMIT 1").get()?.n || 'Le Directeur';
-    const d = registerDocument('attestation', sid, { sid, class: s.class_name, year: s.year, status: s.status, day: today() }, 'Attestation de scolarité', req.user.id);
     const sc = school();
-    stream(res, `attestation-${s.last_name}.pdf`, (doc) => {
+    return stored(req,res,{key:'attestation:'+sid+':'+(s.year||'')+':'+today(),type:'attestation',student:sid,source:{label:'Attestation de scolarité'}},(doc,code,origin)=>{
       header(doc, sc, 'ATTESTATION DE SCOLARITÉ');
       doc.fontSize(12).fillColor('#000').text(`Je soussigné(e), ${dir}, Directeur de l'établissement « ${sc.name} », atteste que l'élève :`, { align: 'justify' }).moveDown();
       doc.font('Helvetica-Bold').text(`${s.last_name.toUpperCase()} ${s.first_name}`, { align: 'center' }).font('Helvetica').moveDown();
       doc.text(`Né(e) le ${fdate(s.birth_date)} à ${s.birth_place || '—'}${s.massar ? `, code Massar ${s.massar}` : ''},`, { align: 'justify' });
       doc.text(`est régulièrement inscrit(e) dans notre établissement en classe de ${s.level_name} (${s.class_name}) pour l'année scolaire ${s.year}.`, { align: 'justify' }).moveDown();
       doc.text('La présente attestation est délivrée à l\'intéressé(e) pour servir et valoir ce que de droit.', { align: 'justify' });
-      footer(doc, d, dir);
+      footer(doc,code,origin, dir);
     });
   });
 
   /* ---- PDF : reçu de paiement ---- */
-  api.get('/pdf/recu/:paymentId', (req, res) => {
+  api.get('/pdf/recu/:paymentId', async (req, res) => {
     if (!can(req.user, 'payments', 'read')) return err(res, 403, 'Accès refusé');
-    const p = db.prepare(`SELECT p.*, i.number, i.label, i.student_id, i.amount - i.discount AS due, s.first_name, s.last_name, c.name AS class_name,
-      (SELECT COALESCE(SUM(x.amount),0) FROM valid_payments x WHERE x.invoice_id=i.id) AS paid_total FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN students s ON s.id=i.student_id LEFT JOIN classes c ON c.id=s.class_id WHERE p.id=?`).get(Number(req.params.paymentId));
+    const p = db.prepare(`SELECT p.*, i.number, i.label, i.student_id, i.due_total AS due, i.paid AS paid_total, s.first_name, s.last_name, c.name AS class_name, u.name AS cashier
+      FROM payments p JOIN invoice_balances i ON i.id=p.invoice_id JOIN students s ON s.id=i.student_id LEFT JOIN classes c ON c.id=s.class_id LEFT JOIN users u ON u.id=p.recorded_by WHERE p.id=?`).get(Number(req.params.paymentId));
     if (!p || !studentAllowed(req.user, p.student_id)) return err(res, 404, 'Paiement introuvable');
     if (p.voided_at) return err(res, 400, 'Paiement annulé : aucun reçu ne peut être émis');
-    const d = registerDocument('recu', p.student_id, { id: p.id, amount: p.amount, on: p.paid_on, inv: p.number }, `Reçu ${p.number}`, req.user.id);
-    stream(res, `recu-${p.number}-${p.id}.pdf`, (doc) => {
-      header(doc, school(), `REÇU DE PAIEMENT N° ${p.id}`);
+    // un même reçu couvre toutes les factures réglées en une fois (même famille)
+    const lines = (p.receipt_no ? db.prepare(`SELECT x.id, x.amount, i.number, i.label, i.student_id, i.balance, s.first_name || ' ' || s.last_name AS student
+      FROM payments x JOIN invoice_balances i ON i.id=x.invoice_id JOIN students s ON s.id=i.student_id WHERE x.receipt_no=? AND x.voided_at IS NULL ORDER BY x.id`).all(p.receipt_no) : []);
+    if (lines.some((l)=>!studentAllowed(req.user,l.student_id))) return err(res,403,'Accès au reçu groupé réservé aux bénéficiaires autorisés');
+    const total = lines.length ? lines.reduce((n, l) => n + l.amount, 0) : p.amount;
+    const no = p.receipt_no || String(p.id);
+    return stored(req,res,{key:'recu:'+no,type:'recu',student:lines[0]?.student_id??p.student_id,source:{label:'Reçu '+no}},(doc,code,origin)=>{
+      header(doc, school(), `REÇU DE PAIEMENT N° ${no}`);
       doc.fontSize(11).fillColor('#000');
-      for (const [k, v] of [['Élève', `${p.last_name} ${p.first_name} (${p.class_name || '—'})`], ['Facture', `${p.number} — ${p.label}`], ['Date du paiement', fdate(p.paid_on)],
-        ['Mode', p.method], ['Référence', p.reference || '—'], ['Montant reçu', money(p.amount)], ['Total payé sur la facture', money(p.paid_total)], ['Reste à payer', money(Math.max(0, p.due - p.paid_total))]]) {
-        doc.font('Helvetica-Bold').text(`${k} : `, { continued: true }).font('Helvetica').text(String(v)).moveDown(0.3);
-      }
-      footer(doc, d, 'Le Comptable');
+      const rows = lines.length > 1
+        ? [['Date du paiement', fdate(p.paid_on)], ['Mode', METHOD[p.method] || p.method], ['Référence', p.reference || '—'], ['Caissier', p.cashier || '—'],
+          ...lines.map((l) => [`${l.number} — ${l.label} (${l.student})`, `${money(l.amount)} (reste ${money(l.balance)})`]), ['Montant total reçu', money(total)]]
+        : [['Élève', `${p.last_name} ${p.first_name} (${p.class_name || '—'})`], ['Facture', `${p.number} — ${p.label}`], ['Date du paiement', fdate(p.paid_on)],
+          ['Mode', METHOD[p.method] || p.method], ['Référence', p.reference || '—'], ['Caissier', p.cashier || '—'], ['Montant reçu', money(p.amount)], ['Total payé sur la facture', money(p.paid_total)], ['Reste à payer', money(Math.max(0, p.due - p.paid_total))]];
+      for (const [k, v] of rows) doc.font('Helvetica-Bold').text(`${k} : `, { continued: true }).font('Helvetica').text(String(v)).moveDown(0.3);
+      footer(doc,code,origin, 'Le Comptable');
+    });
+  });
+
+  /* ---- PDF : facture et avoir ---- */
+  const invoiceRow = (id) => db.prepare(`SELECT i.*, s.first_name, s.last_name, c.name AS class_name FROM invoice_balances i JOIN students s ON s.id=i.student_id LEFT JOIN classes c ON c.id=s.class_id WHERE i.id=?`).get(id);
+  const write = (doc, rows) => { for (const [k, v] of rows) doc.font('Helvetica-Bold').text(`${k} : `, { continued: true }).font('Helvetica').text(String(v)).moveDown(0.3); };
+
+  api.get('/pdf/facture/:invoiceId', async (req, res) => {
+    if (!can(req.user, 'invoices', 'read')) return err(res, 403, 'Accès refusé');
+    const i = invoiceRow(Number(req.params.invoiceId));
+    if (!i || !studentAllowed(req.user, i.student_id) || (i.draft && visibleStudentIds(req.user))) return err(res, 404, 'Facture introuvable');
+    return stored(req,res,{key:'facture:'+i.id,type:'facture',student:i.student_id,source:{label:'Facture '+i.number},preview:!!(i.draft||i.cancelled)},(doc,code,origin)=>{
+      header(doc, school(), `FACTURE N° ${i.number}${i.cancelled ? ' — ANNULÉE' : i.draft ? ' — BROUILLON' : ''}`);
+      doc.fontSize(11).fillColor('#000');
+      write(doc, [['Élève', `${i.last_name} ${i.first_name} (${i.class_name || '—'})`], ['Libellé', i.label], ['Date d’émission', fdate(i.issue_date)], ['Échéance', fdate(i.due_date)],
+        ['Montant', money(i.amount)], ...(i.discount ? [['Remise', `- ${money(i.discount)}${i.discount_note ? ` (${i.discount_note})` : ''}`]] : []),
+        ...(i.credited ? [['Avoirs', `- ${money(i.credited)}`]] : []), ['Net à payer', money(i.due_total)], ['Montant payé', money(i.paid)], ['Solde', money(i.balance)]]);
+      footer(doc,code,origin, 'Le Comptable');
+    });
+  });
+
+  api.get('/pdf/avoir/:noteId', async (req, res) => {
+    if (!can(req.user, 'invoices', 'read')) return err(res, 403, 'Accès refusé');
+    const a = db.prepare('SELECT * FROM credit_notes WHERE id=?').get(Number(req.params.noteId));
+    const i = a && invoiceRow(a.invoice_id);
+    if (!i || !studentAllowed(req.user, i.student_id)) return err(res, 404, 'Avoir introuvable');
+    return stored(req,res,{key:'avoir:'+a.id,type:'avoir',student:i.student_id,source:{label:'Avoir '+a.number}},(doc,code,origin)=>{
+      header(doc, school(), `AVOIR N° ${a.number}`);
+      doc.fontSize(11).fillColor('#000');
+      write(doc, [['Élève', `${i.last_name} ${i.first_name} (${i.class_name || '—'})`], ['Facture d’origine', `${i.number} — ${i.label}`], ['Date', fdate(a.issued_on)], ['Montant de l’avoir', money(a.amount)], ['Motif', a.reason]]);
+      footer(doc,code,origin, 'Le Comptable');
     });
   });
 
   api.get('/documents', (req, res) => {
     if (!can(req.user, 'students', 'write')) return err(res, 403, 'Accès refusé');
-    res.json(db.prepare(`SELECT d.*, s.first_name, s.last_name FROM documents d LEFT JOIN students s ON s.id=d.student_id ORDER BY d.id DESC LIMIT 200`).all());
+    res.json(db.prepare(`SELECT d.id,d.code,d.type,d.student_id,d.staff_id,d.workflow,d.issued_on,d.label,d.signed,d.revoked_at,d.revoke_reason,d.pdf IS NOT NULL AS has_file,s.first_name,s.last_name
+      FROM documents d LEFT JOIN students s ON s.id=d.student_id WHERE d.workflow IN ('issued','revoked','archived') ORDER BY d.id DESC LIMIT 5000`).all()
+      .filter((d)=>mayRecord(req.user,d)));
+  });
+  api.get('/documents/:id/file', (req, res) => {
+    if (!can(req.user, 'students', 'write')) return err(res, 403, 'Accès refusé');
+    const d = db.prepare('SELECT * FROM documents WHERE id=?').get(Number(req.params.id));
+    if (!mayRecord(req.user,d) || !d.pdf) return err(res, 404, 'Fichier non conservé pour ce document');
+    res.set('Content-Type', 'application/pdf').set('Cache-Control', 'private, no-store')
+      .set('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="document-${d.code}.pdf"`).end(Buffer.from(d.pdf));
+  });
+  api.post('/documents/:id/revoke', (req, res) => {
+    if (!['admin', 'directeur'].includes(req.user.role)) return err(res, 403, 'Accès refusé');
+    const reason = String(req.body?.reason || '').trim().slice(0, 200);
+    if (!reason) return err(res, 400, 'Motif requis');
+    const r = db.prepare("UPDATE documents SET workflow='revoked', revoked_at=datetime('now'), revoked_by=?, revoke_reason=? WHERE id=? AND workflow IN ('issued','archived') AND revoked_at IS NULL").run(req.user.id, reason, Number(req.params.id));
+    if (!r.changes) return err(res, 409, 'Document introuvable ou déjà révoqué');
+    audit(req.user, 'revoke', 'documents', Number(req.params.id), { reason });
+    res.json({ ok: true });
   });
 }

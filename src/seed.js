@@ -5,6 +5,7 @@ import { createInvoice } from './api.js';
 import { MODULE_TABLES } from './modules/schema.js';
 import { seedModules } from './modules/seed_modules.js';
 import { backfillAccounting } from './modules/accounting.js';
+import { seedLibraryInventory } from './modules/library.js';
 import { pathToFileURL } from 'node:url';
 
 export const DEMO_PASSWORD = 'Demo@2026!';
@@ -51,7 +52,7 @@ export function seed({ reset = false } = {}) {
   if (reset) {
     db.exec('PRAGMA foreign_keys=OFF');
     for (const t of MODULE_TABLES.filter((x) => !['accounts', 'journals'].includes(x))) db.exec(`DELETE FROM ${t}`);
-    for (const t of ['enrollments', 'sequences', 'audit_log', 'sessions', 'users', 'announcements', 'loans', 'books', 'payments', 'invoices', 'fee_plans', 'grades', 'assessments', 'attendance', 'timetable',
+    for (const t of ['bulletin_notices', 'bulletin_publications', 'bulletin_records', 'enrollments', 'sequences', 'audit_log', 'sessions', 'users', 'announcements', 'library_notices', 'library_reservations', 'library_categories', 'loans', 'books', 'refunds', 'credit_notes', 'invoice_installments', 'fee_discounts', 'student_fees', 'payments', 'invoices', 'fee_plans', 'grades', 'assessments', 'attendance_documents', 'attendance_rolls', 'attendance', 'timetable',
       'student_parents', 'students', 'parents', 'class_subjects', 'classes', 'staff', 'teachers', 'level_subjects', 'subjects', 'levels', 'years', 'school']) db.exec(`DELETE FROM ${t}`);
     db.exec('PRAGMA foreign_keys=ON');
   }
@@ -72,7 +73,7 @@ export function seed({ reset = false } = {}) {
       subj[name] = id;
       for (const [cycle, code] of LEVELS) {
         const coef = cycle === 'primaire' ? cp : cycle === 'college' ? cc : cl;
-        if (coef != null) db.prepare('INSERT INTO level_subjects(level_id,subject_id,track,coef,hours_week) VALUES (?,?,?,?,?)').run(levelId[code], id, '', coef, hrs);
+        if (coef != null) db.prepare('INSERT INTO level_subjects(level_id,subject_id,track,year_id,coef,hours_week) VALUES (?,?,?,?,?,?)').run(levelId[code], id, '', year, coef, hrs);
       }
     }
 
@@ -264,10 +265,13 @@ export function seed({ reset = false } = {}) {
         .run(i + 1, students[i * 13].id, iso(d), iso(due), rand() < 0.4 ? iso(new Date(d.getTime() + 8 * 86400000)) : null);
     }
 
+    seedLibraryInventory();
     db.prepare('INSERT INTO announcements(title,body,audience,created_on) VALUES (?,?,?,?)').run('Réunion parents-professeurs', 'La réunion du premier semestre aura lieu le samedi 20 décembre à 10h.', 'parents', todayIso);
     db.prepare('INSERT INTO announcements(title,body,audience,created_on) VALUES (?,?,?,?)').run('Conseil de classe', 'Les conseils de classe du semestre 1 se tiendront du 19 au 23 janvier.', 'enseignants', todayIso);
+    db.prepare("UPDATE assessments SET status='brouillon' WHERE NOT EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id=assessments.id)").run();
     seedModules();
     db.prepare('INSERT INTO announcements(title,body,audience,created_on) VALUES (?,?,?,?)').run('Bienvenue', 'Bienvenue sur l\'ERP du Groupe Scolaire Al Amal (données fictives).', 'tous', todayIso);
+    db.prepare("INSERT OR IGNORE INTO timetable_state(class_id,status,published_at) SELECT DISTINCT class_id,'publie',datetime('now') FROM timetable").run();
   });
   backfillAccounting();
   console.log('Données de démonstration chargées.');

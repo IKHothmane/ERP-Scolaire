@@ -174,7 +174,7 @@ export async function renderDashboard(root, { h, api, t, user, year, allowed, la
   ]));
   if (d.activity) grid.append(panel('activity', 'Activités récentes', d.activity.length
     ? h('div', { class: 'feed' }, d.activity.map((item) => h('article', {}, h('b', {}, t(item.action), ' · ', t(item.entity ?? '')),
-      h('time', { datetime: item.at }, fmtDate(item.at))))) : empty(), { link: jump('audit', 'Journal') }));
+      h('time', { datetime: item.at }, fmtDate(item.at))))) : empty(), { link: jump('audit', "Journal d'activité") }));
   if (d.children) grid.append(panel('children', user.role === 'parent' ? 'Mes enfants' : 'Mon dossier',
     d.children.length ? rows(d.children.map((c) => [c.first_name + ' ' + c.last_name, c.class_name || '—'])) : empty(),
     { wide: true, link: jump('bulletins', 'Bulletins') }));

@@ -113,8 +113,8 @@ CREATE TABLE IF NOT EXISTS bulletin_acks (
 );
 `);
 
-export const MODULE_TABLES = ['bulletin_acks', 'documents', 'signatures', 'expenses', 'entry_lines', 'entries', 'journals', 'accounts', 'meetings', 'messages',
-  'homework_submissions', 'homework', 'quiz_attempts', 'quiz_questions', 'quizzes', 'lessons', 'courses', 'incidents', 'gps_positions', 'transport_subs',
+export const MODULE_TABLES = ['bulletin_acks', 'documents', 'signatures', 'accounting_documents', 'asset_postings', 'assets', 'bank_lines', 'cash_sessions', 'bill_payments', 'supplier_bills', 'suppliers', 'fiscal_years', 'expenses', 'entry_lines', 'entries', 'journals', 'accounts', 'meeting_participants', 'meeting_files', 'meeting_notifications', 'meetings', 'messages',
+  'course_files', 'lesson_views', 'quiz_starts', 'homework_submissions', 'homework', 'quiz_attempts', 'quiz_questions', 'quizzes', 'lessons', 'courses', 'incidents', 'transport_documents', 'driver_unavailability', 'vehicle_maintenance', 'transport_incidents', 'transport_trip_riders', 'transport_trips', 'gps_positions', 'transport_subs',
   'route_stops', 'routes', 'drivers', 'vehicles'];
 
 // Tables d'origine créées ci-dessus ; les évolutions passent TOUJOURS par src/migrations.js.

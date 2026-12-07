@@ -1,0 +1,14 @@
+/* Établissement */
+.es-section { border: 1px solid #e0e4e9; border-radius: 6px; background: #fff; padding: 12px 14px; margin-block: 10px; }
+.es-head { display: flex; justify-content: space-between; align-items: start; gap: 10px; margin-bottom: 8px; }
+.es-head h2 { margin: 0; font-size: 14px; color: var(--brand); }
+.es-head p { margin: 2px 0 0; font-size: 12px; color: #667085; }
+.es-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+.es-wide { grid-column: 1 / -1; }
+.es-days { display: flex; flex-wrap: wrap; gap: 12px; }
+.es-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 8px; }
+.es-logo { display: block; max-width: 120px; max-height: 70px; object-fit: contain; margin-block: 6px; }
+.es-preview { border: 1px solid #e0e4e9; border-radius: 4px; padding: 14px; text-align: center; overflow-wrap: anywhere; }
+.es-preview .es-logo { margin-inline: auto; }
+.es-blank { height: 40px; }
+@media (max-width: 700px) { .es-grid { grid-template-columns: 1fr; } }

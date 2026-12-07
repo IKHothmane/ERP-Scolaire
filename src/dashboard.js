@@ -25,7 +25,7 @@ export function dashboardOverview(user, query) {
   }
   const meetings = (classIds) => {
     const events = all(`SELECT m.title,substr(m.starts_at,1,10) date,m.class_id FROM meetings m
-      WHERE substr(m.starts_at,1,10) BETWEEN ? AND ? ORDER BY m.starts_at`, start, end);
+      WHERE substr(m.starts_at,1,10) BETWEEN ? AND ? AND m.state<>'annulee' AND (m.open=1 OR m.class_id IS NOT NULL) ORDER BY m.starts_at`, start, end);
     return events.filter((m) => m.class_id == null || classIds.includes(m.class_id)).slice(0, 6)
       .map(({ title, date }) => ({ label: title, date, page: 'meetings' }));
   };
@@ -41,10 +41,8 @@ export function dashboardOverview(user, query) {
         LEFT JOIN classes c ON c.id=e.class_id WHERE s.id=?`);
       out.children = ids.map((id) => child.get(year?.id ?? null, id));
       if (can(user, 'invoices', 'read')) {
-        const balance = db.prepare(`SELECT COALESCE(SUM(MAX(i.amount-i.discount-COALESCE((
-          SELECT SUM(p.amount) FROM valid_payments p WHERE p.invoice_id=i.id
-        ),0),0)),0) outstanding FROM invoices i
-          WHERE i.student_id=? AND i.cancelled=0 AND COALESCE(i.issue_date,i.due_date) BETWEEN ? AND ?`);
+        const balance = db.prepare(`SELECT COALESCE(SUM(MAX(i.balance,0)),0) outstanding FROM invoice_balances i
+          WHERE i.student_id=? AND i.cancelled=0 AND i.draft=0 AND COALESCE(i.issue_date,i.due_date) BETWEEN ? AND ?`);
         out.family = { outstanding: ids.reduce((sum, id) => sum + balance.get(id, start, end).outstanding, 0) };
       }
     }
@@ -104,10 +102,9 @@ export function dashboardOverview(user, query) {
   }
   if (can(user, 'fee_plans', 'read')) {
     const invoices = `, scoped_invoices AS (
-      SELECT i.id,i.due_date,i.amount-i.discount billed,
-        COALESCE((SELECT SUM(p.amount) FROM valid_payments p WHERE p.invoice_id=i.id),0) paid
-      FROM invoices i JOIN scoped e ON e.student_id=i.student_id
-      WHERE i.cancelled=0 AND COALESCE(i.issue_date,i.due_date) BETWEEN ?4 AND ?5
+      SELECT i.id,i.eff_due due_date,i.due_total billed,i.paid
+      FROM invoice_balances i JOIN scoped e ON e.student_id=i.student_id
+      WHERE i.cancelled=0 AND i.draft=0 AND COALESCE(i.issue_date,i.due_date) BETWEEN ?4 AND ?5
     )`;
     const finance = (sql) => select(invoices + ' ' + sql, start, end, today());
     out.finance = finance(`SELECT COALESCE(SUM(billed),0) billed, COALESCE(SUM(paid),0) collected,

@@ -1,6 +1,7 @@
 import { icon, dialog, preferences, savePreference } from './workspace.js';
 
 const AR = {
+  'Justification': 'التبرير', 'Justifiée': 'مبرر', 'Non justifiée': 'غير مبرر', 'En attente': 'في الانتظار',
   'Élèves': 'التلاميذ', 'élève': 'تلميذ', 'élèves': 'تلاميذ', 'affichés': 'معروض', 'Nouvel élève': 'تلميذ جديد', 'Modifier l’élève': 'تعديل التلميذ', 'Importer': 'استيراد', 'Exporter': 'تصدير',
   'Exporter en CSV': 'تصدير CSV', 'Colonnes': 'الأعمدة', 'Rechercher par nom, prénom ou code Massar': 'البحث بالاسم أو النسب أو رمز مسار', 'Année': 'السنة', 'Toutes les années': 'كل السنوات',
   'Cycle': 'السلك', 'Tous les cycles': 'كل الأسلاك', 'Niveau': 'المستوى', 'Tous les niveaux': 'كل المستويات', 'Classe': 'القسم', 'Toutes les classes': 'كل الأقسام', 'Sexe': 'الجنس', 'Tous les sexes': 'الجنسان',
@@ -31,7 +32,7 @@ const AR = {
 };
 
 const STATUS = { preinscrit: ['Pré-inscrit', 'warn'], inscrit: ['Inscrit', 'ok'], radie: ['Radié', 'mut'], diplome: ['Diplômé', 'mut'] };
-const CYCLES = [['primaire', 'Primaire'], ['college', 'Collège'], ['lycee', 'Lycée']];
+const CYCLES = [['prescolaire', 'Préscolaire'], ['primaire', 'Primaire'], ['college', 'Collège'], ['lycee', 'Lycée']];
 const INVOICE = { payee: ['Payée', 'ok'], impayee: ['Impayée', 'bad'], partielle: ['Partielle', 'warn'], a_payer: ['À payer', 'mut'] };
 const RELATION = { parent: 'Parent', pere: 'Père', mere: 'Mère', tuteur: 'Tuteur' };
 const COLUMNS = [['massar', 'Code Massar'], ['class', 'Classe'], ['level', 'Niveau'], ['gender', 'Sexe'], ['birth', 'Naissance'], ['status', 'Statut'], ['enrolled', 'Date d’inscription'], ['address', 'Adresse']];
@@ -57,7 +58,8 @@ export async function renderStudents(root, initialSearch, ctx) {
   const canWrite = can('admin', 'directeur', 'secretaire');
   await ensureStyles(h);
 
-  const state = { q: initialSearch || '', year: '', cycle: '', level: '', classId: '', gender: '', status: 'actifs', sort: 'name', dir: 1, page: 1,
+  const wanted = /^@(\d+)$/.exec(initialSearch || ''); // lien direct vers un dossier
+  const state = { q: wanted ? '' : initialSearch || '', year: '', cycle: '', level: '', classId: '', gender: '', status: 'actifs', sort: 'name', dir: 1, page: 1,
     size: preferences(user, 'students-size', 25), cols: new Set(preferences(user, 'students-cols', DEFAULT_COLUMNS)) };
   if (!SIZES.includes(state.size)) state.size = 25;
   let students = [];
@@ -406,7 +408,9 @@ export async function renderStudents(root, initialSearch, ctx) {
       const more = iconButton('Ellipsis', tr('Plus d’actions'), () => openMenu(more, menuItems(s, more, true, (key) => show(key))));
       head.replaceChildren(avatar(s, true), h('div', { class: 'who' }, h('h2', {}, fullName(s)),
         h('div', { class: 'meta' }, s.massar ? h('span', { dir: 'ltr' }, s.massar) : '', s.class_name ? h('span', {}, `${s.class_name}${s.level_name ? ' · ' + s.level_name : ''}`) : '', age != null ? h('span', {}, `${age} ${tr('ans')}`) : '', statusPill(s.status))),
-        canWrite ? uiButton('Pencil', tr('Modifier'), () => A.edit(s)) : '', more);
+        canWrite ? uiButton('Pencil', tr('Modifier'), () => A.edit(s)) : '',
+        canWrite ? h('a', { class: 'ui-link', href: '#library/student-' + s.id, onclick: () => box.close() },
+          lang() === 'ar' ? 'إعارات المكتبة' : 'Prêts de bibliothèque') : '', more);
     };
     drawHead();
 
@@ -444,11 +448,16 @@ export async function renderStudents(root, initialSearch, ctx) {
         const abs = records.filter((r) => r.kind === 'absence');
         const kpi = (label, value) => h('div', {}, h('span', {}, tr(label)), h('b', {}, String(value)));
         const wrap = h('div', {}, h('div', { class: 'st-kpis' }, kpi('Absence', abs.length), kpi('Absences justifiées', abs.filter((r) => r.justified).length), kpi('Retards', records.length - abs.length)));
+        if (canWrite) wrap.append(h('a', { class: 'ui-link', href: '#discipline/student-' + s.id, onclick: () => box.close() },
+          lang() === 'ar' ? 'سجل الانضباط' : 'Historique disciplinaire'));
         if (!records.length) { wrap.append(h('p', { class: 'st-muted' }, tr('Aucune absence ni retard'))); return wrap; }
         wrap.append(h('div', { class: 'st-table-wrap' }, h('table', { class: 'st-mini' },
-          h('thead', {}, h('tr', {}, ...['Date', 'Type', 'Durée', 'Justifié', 'Motif'].map((c) => h('th', {}, tr(c))))),
+          h('thead', {}, h('tr', {}, ...['Date', 'Type', 'Durée', 'Justification', 'Motif', ...(canWrite ? ['Actions'] : [])].map((c) => h('th', {}, tr(c))))),
           h('tbody', {}, ...records.slice(0, 100).map((r) => h('tr', {}, h('td', {}, fdate(r.date)), h('td', {}, tr(r.kind === 'absence' ? 'Absence' : 'Retard')),
-            h('td', {}, r.kind === 'retard' && r.minutes ? `${r.minutes} min` : '—'), h('td', {}, tr(r.justified ? 'Oui' : 'Non')), h('td', {}, r.reason || '—')))))));
+            h('td', {}, r.kind === 'retard' && r.minutes ? `${r.minutes} min` : '—'), h('td', {}, tr({ justifiee: 'Justifiée', non_justifiee: 'Non justifiée', attente: 'En attente' }[r.justification] || (r.justified ? 'Justifiée' : 'En attente'))), h('td', {}, r.reason || '—'),
+            canWrite ? h('td', {}, (r.kind === 'retard' || r.justification === 'non_justifiee') &&
+              h('a', { class: 'ui-link', href: '#discipline/attendance-' + s.id + '-' + r.id, onclick: () => box.close() },
+                lang() === 'ar' ? 'الإبلاغ عن حادث' : 'Déclarer un incident')) : null))))));
         return wrap;
       },
       bulletins: async () => {
@@ -674,4 +683,5 @@ export async function renderStudents(root, initialSearch, ctx) {
         selects.year, selects.cycle, selects.level, selects.classId, selects.gender, selects.status, reset, h('span', { class: 'st-spacer' }), columnsButton),
       tableBox, foot));
   draw();
+  if (wanted) openDossier(Number(wanted[1]), 'absences');
 }

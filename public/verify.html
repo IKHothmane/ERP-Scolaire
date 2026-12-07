@@ -3,17 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vérifier un document — ERP Scolaire</title>
+<title>V?rifier un document ? ERP Scolaire</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/workspace.css">
+<link rel="stylesheet" href="/documents.css">
 </head>
 <body>
-<div class="login"><div class="box">
-  <h1>Vérifier un document</h1>
-  <p>Saisissez le numéro imprimé en bas du document (ex. 8725-75AE-E5AB).</p>
-  <input id="code" placeholder="XXXX-XXXX-XXXX" autocomplete="off">
-  <div style="margin-top:14px"><button id="go" style="width:100%">Vérifier</button></div>
-  <div id="out"></div>
-</div></div>
-<script src="/verify.js"></script>
+<main class="verify-page">
+<section class="verify-card">
+<header><h1 id="title">V?rifier un document</h1><button type="button" class="sec sm" id="language">???????</button></header>
+<p class="muted" id="hint">Saisissez le num?ro imprim? ou scannez le QR du document.</p>
+<form id="form" class="document-stack">
+<label><span id="code-label">Num?ro ou lien de v?rification</span><input id="code" dir="ltr" autocomplete="off" required maxlength="500"></label>
+<label><span id="file-label">PDF ? comparer ? l?empreinte enregistr?e (facultatif)</span><input id="file" type="file" accept=".pdf,application/pdf"></label>
+<div class="st-actions"><button id="go" type="submit">V?rifier</button><button class="sec" type="button" id="scan" hidden>Scanner le QR</button></div>
+</form>
+<div class="verify-camera" id="camera" hidden><video id="video" playsinline muted></video></div>
+<div id="out" role="status" aria-live="polite"></div>
+</section>
+</main>
+<script src="/verify.js" type="module"></script>
 </body>
 </html>

@@ -52,37 +52,70 @@ function parseDate(s) {
   m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s); if (m) s = m[0];
   return isDate(s) ? s : undefined;
 }
-function parseGender(s) { const n = norm(s); if (!n) return null; if (['m', 'masculin', 'garcon', 'homme', 'ذكر'].includes(n)) return 'M'; if (['f', 'feminin', 'fille', 'femme', 'أنثى'].includes(n)) return 'F'; return undefined; }
+function parseGender(s) { const raw = String(s || '').trim(); if (['أنثى', 'انثى'].includes(raw)) return 'F'; const n = norm(s); if (!n) return null; if (['m', 'masculin', 'garcon', 'homme', 'ذكر'].includes(n)) return 'M'; if (['f', 'feminin', 'fille', 'femme', 'أنثى'].includes(n)) return 'F'; return undefined; }
 
-function analyse(text) {
-  const rows = parseCSV(text);
+/** Date Excel (numéro de série) ou texte. */
+const cellDate = (s) => (/^\d{4,5}(\.\d+)?$/.test(s) ? new Date(Date.UTC(1899, 11, 30) + Math.floor(Number(s)) * 86400000).toISOString().slice(0, 10) : s);
+
+/** rows[0] = en-têtes. options : { mapping: {champ: index}, yearId, classMap: {nom du fichier: id de classe} }. */
+function analyse(rows, { mapping, yearId, classMap } = {}) {
   if (rows.length < 2) throw new Error('Fichier vide ou sans ligne de données');
   if (rows.length > 5001) throw new Error('Maximum 5000 lignes par import');
-  const idx = mapHeader(rows[0]);
+  const idx = mapping
+    ? Object.fromEntries(Object.keys(ALIASES).map((k) => [k, mapping[k]]).filter(([, v]) => Number.isInteger(v) && v >= 0 && v < rows[0].length))
+    : mapHeader(rows[0]);
   const missing = ['last_name', 'first_name'].filter((k) => idx[k] === undefined);
   if (missing.length) throw new Error(`Colonnes introuvables : ${missing.join(', ')}. Colonnes détectées : ${rows[0].join(' | ')}`);
-  const year = db.prepare('SELECT id FROM years WHERE current=1').get();
-  const classes = new Map(db.prepare('SELECT id, name FROM classes WHERE year_id=?').all(year?.id ?? -1).map((c) => [norm(c.name), c.id]));
+  const year = yearId ? db.prepare('SELECT id, closed_at FROM years WHERE id=?').get(yearId) : db.prepare('SELECT id, closed_at FROM years WHERE current=1').get();
+  if (yearId && !year) throw new Error('Année scolaire introuvable');
+  if (year?.closed_at) throw new Error('Année scolaire clôturée : importation impossible');
+  const list = db.prepare('SELECT id, name FROM classes WHERE year_id=? AND archived=0').all(year?.id ?? -1);
+  const classes = new Map(list.map((c) => [norm(c.name), c.id]));
+  const ids = new Set(list.map((c) => c.id));
   const out = [];
   const seen = new Set();
   rows.slice(1).forEach((r, i) => {
-    const get = (k) => (idx[k] === undefined ? '' : String(r[idx[k]] ?? '').trim());
+    const get = (k) => (idx[k] === undefined ? '' : String(r[idx[k]] ?? '').trim().slice(0, 200));
     const line = i + 2, errs = [];
-    const rec = { massar: get('massar') || null, last_name: get('last_name'), first_name: get('first_name'), birth_place: get('birth_place') || null, address: get('address') || null,
+    const rec = { massar: get('massar').toUpperCase() || null, last_name: get('last_name'), first_name: get('first_name'), birth_place: get('birth_place') || null, address: get('address') || null,
       parent_name: get('parent_name') || null, parent_phone: get('parent_phone') || null };
     if (!rec.last_name || !rec.first_name) errs.push('Nom ou prénom manquant');
     if (rec.massar && !/^[A-Za-z]\d{8,10}$/.test(rec.massar)) errs.push(`Code Massar inattendu (${rec.massar})`);
     if (rec.massar && seen.has(rec.massar)) errs.push('Code Massar en double dans le fichier'); else if (rec.massar) seen.add(rec.massar);
-    rec.birth_date = parseDate(get('birth_date')); if (rec.birth_date === undefined) { errs.push('Date de naissance invalide'); rec.birth_date = null; }
+    rec.birth_date = parseDate(cellDate(get('birth_date'))); if (rec.birth_date === undefined) { errs.push('Date de naissance invalide'); rec.birth_date = null; }
     rec.gender = parseGender(get('gender')); if (rec.gender === undefined) { errs.push('Sexe invalide'); rec.gender = null; }
     const cls = get('class');
     rec.class_id = null;
-    if (cls) { rec.class_id = classes.get(norm(cls)) ?? null; if (!rec.class_id) errs.push(`Classe inconnue : ${cls}`); }
-    const existing = rec.massar ? db.prepare('SELECT id FROM students WHERE massar=?').get(rec.massar) : null;
-    out.push({ line, rec, errors: errs, action: errs.length ? 'error' : existing ? 'update' : 'create', existing_id: existing?.id ?? null });
+    if (cls) {
+      const chosen = Number(classMap?.[cls]);
+      rec.class_id = ids.has(chosen) ? chosen : classes.get(norm(cls)) ?? null;
+      if (!rec.class_id) errs.push(`Classe inconnue : ${cls}`);
+    }
+    const existing = rec.massar ? db.prepare('SELECT id, first_name, last_name FROM students WHERE massar=? COLLATE NOCASE').get(rec.massar) : null;
+    const parent = rec.parent_phone ? db.prepare('SELECT id, first_name, last_name FROM parents WHERE phone=?').get(rec.parent_phone) : null;
+    out.push({ line, rec, class_name: cls, errors: errs, action: errs.length ? 'error' : existing ? 'update' : 'create', existing, existing_id: existing?.id ?? null, parent });
   });
-  return { rows: out, columns: Object.fromEntries(Object.entries(idx).map(([k, v]) => [k, rows[0][v]])) };
+  return { rows: out, year_id: year?.id ?? null, columns: Object.fromEntries(Object.entries(idx).map(([k, v]) => [k, rows[0][v]])) };
 }
+
+const FILL = ['gender', 'birth_date', 'birth_place', 'address', 'class_id'];
+/** decision : 'skip' | 'fill' (champs vides seulement) | 'overwrite'. */
+function updateStudent(x, sid, decision) {
+  if (decision === 'fill') {
+    db.prepare(`UPDATE students SET ${FILL.map((k) => `${k}=COALESCE(${k},?)`).join(',')} WHERE id=?`).run(...FILL.map((k) => x[k]), sid);
+  } else {
+    db.prepare(`UPDATE students SET last_name=?, first_name=?, ${FILL.map((k) => `${k}=COALESCE(?,${k})`).join(',')} WHERE id=?`)
+      .run(x.last_name, x.first_name, ...FILL.map((k) => x[k]), sid);
+  }
+}
+const insertStudent = (x) => Number(db.prepare(`INSERT INTO students(massar,first_name,last_name,gender,birth_date,birth_place,address,class_id,status,enrolled_on) VALUES (?,?,?,?,?,?,?,?, 'inscrit', date('now'))`)
+  .run(x.massar, x.first_name, x.last_name, x.gender, x.birth_date, x.birth_place, x.address, x.class_id).lastInsertRowid);
+function createParent(x) {
+  const parts = x.parent_name.split(/\s+/);
+  return Number(db.prepare('INSERT INTO parents(first_name,last_name,phone) VALUES (?,?,?)')
+    .run(parts.slice(1).join(' ') || parts[0], parts.length > 1 ? parts[0] : x.last_name, x.parent_phone).lastInsertRowid);
+}
+const link = (sid, pid) => db.prepare('INSERT OR IGNORE INTO student_parents(student_id,parent_id,relation) VALUES (?,?,?)').run(sid, pid, 'parent').changes;
 
 /* ============ Sauvegardes : voir src/backup.js ============ */
 export { makeBackup, listBackups, backupDir } from '../backup.js';
@@ -94,35 +127,51 @@ export function registerImportBackup(api) {
   api.post('/import/students', bigJson, (req, res) => {
     if (!canImport(req.user)) return err(res, 403, 'Accès refusé');
     try {
-      const { csv, commit } = req.body || {};
-      const a = analyse(csv);
+      const body = req.body || {};
+      const { csv, commit } = body;
+      // Ancien format { csv } conservé ; l'assistant envoie les lignes déjà lues et ses choix explicites.
+      const wizard = Array.isArray(body.rows);
+      if (wizard && !body.rows.every((r) => Array.isArray(r) && r.length <= 100)) throw new Error('Fichier illisible');
+      const a = wizard ? analyse(body.rows, { mapping: body.mapping || {}, yearId: Number(body.year_id) || null, classMap: body.class_map || {} }) : analyse(parseCSV(csv));
       const summary = { create: 0, update: 0, error: 0 };
       a.rows.forEach((r) => { summary[r.action]++; });
+      const result = { created: 0, updated: 0, skipped: 0, parents: 0 };
       if (commit) {
-        if (summary.error) return err(res, 400, `${summary.error} ligne(s) en erreur : corrigez le fichier ou retirez-les avant d'importer`);
+        if (summary.error && !(wizard && body.skip_errors === true)) return err(res, 400, `${summary.error} ligne(s) en erreur : corrigez le fichier ou retirez-les avant d'importer`);
+        const decisions = body.decisions || {}, links = new Set((Array.isArray(body.links) ? body.links : []).map(Number));
         tx(() => {
           for (const r of a.rows) {
+            if (r.action === 'error') continue;
             const x = r.rec;
             let sid = r.existing_id;
             if (sid) {
-              db.prepare(`UPDATE students SET last_name=?, first_name=?, gender=COALESCE(?,gender), birth_date=COALESCE(?,birth_date), birth_place=COALESCE(?,birth_place),
-                address=COALESCE(?,address), class_id=COALESCE(?,class_id) WHERE id=?`).run(x.last_name, x.first_name, x.gender, x.birth_date, x.birth_place, x.address, x.class_id, sid);
-            } else {
-              sid = Number(db.prepare(`INSERT INTO students(massar,first_name,last_name,gender,birth_date,birth_place,address,class_id,status,enrolled_on) VALUES (?,?,?,?,?,?,?,?, 'inscrit', date('now'))`)
-                .run(x.massar, x.first_name, x.last_name, x.gender, x.birth_date, x.birth_place, x.address, x.class_id).lastInsertRowid);
-            }
-            if (x.parent_name) {
-              const parts = x.parent_name.split(/\s+/); const fn = parts.slice(1).join(' ') || parts[0], ln = parts.length > 1 ? parts[0] : x.last_name;
-              const found = x.parent_phone ? db.prepare('SELECT id FROM parents WHERE phone=?').get(x.parent_phone) : null;
-              const pid = found?.id ?? Number(db.prepare('INSERT INTO parents(first_name,last_name,phone) VALUES (?,?,?)').run(fn, ln, x.parent_phone).lastInsertRowid);
-              db.prepare('INSERT OR IGNORE INTO student_parents(student_id,parent_id,relation) VALUES (?,?,?)').run(sid, pid, 'parent');
-            }
+              const decision = wizard ? (['fill', 'overwrite'].includes(decisions[r.line]) ? decisions[r.line] : 'skip') : 'overwrite';
+              if (decision !== 'skip') { updateStudent(x, sid, decision); result.updated++; } else result.skipped++;
+            } else { sid = insertStudent(x); result.created++; }
+            // Un parent déjà connu n'est rattaché qu'après confirmation explicite dans l'assistant.
+            if (wizard) {
+              if (r.parent) { if (links.has(r.line)) result.parents += link(sid, r.parent.id); }
+              else if (x.parent_name && !r.existing_id && body.create_parents !== false) {
+                const known = x.parent_phone ? db.prepare('SELECT id FROM parents WHERE phone=?').get(x.parent_phone) : null;
+                result.parents += link(sid, known?.id ?? createParent(x));
+              }
+            } else if (x.parent_name) result.parents += link(sid, r.parent?.id ?? createParent(x));
           }
+          db.prepare('INSERT INTO import_runs(user_id,filename,year_id,total,created,updated,skipped,errors,parents) VALUES (?,?,?,?,?,?,?,?,?)')
+            .run(req.user.id, String(body.filename || 'import.csv').slice(0, 160), a.year_id, a.rows.length, result.created, result.updated, result.skipped, summary.error, result.parents);
+          audit(req.user, 'import', 'students', null, { ...result, errors: summary.error });
         });
-        audit(req.user, 'import', 'students', null, summary);
       }
-      res.json({ committed: !!commit, summary, columns: a.columns, rows: a.rows.slice(0, 300).map((r) => ({ line: r.line, action: r.action, errors: r.errors, name: `${r.rec.last_name} ${r.rec.first_name}`, massar: r.rec.massar })) });
+      res.json({ committed: !!commit, summary, result, columns: a.columns, rows: a.rows.slice(0, wizard ? 5000 : 300).map((r) => ({
+        line: r.line, action: r.action, errors: r.errors, name: `${r.rec.last_name} ${r.rec.first_name}`, massar: r.rec.massar, class_name: r.class_name,
+        existing: r.existing ? `${r.existing.last_name} ${r.existing.first_name}` : null, parent: r.parent ? `${r.parent.last_name} ${r.parent.first_name}` : null,
+      })) });
     } catch (e) { err(res, 400, e.message.includes('UNIQUE') ? 'Doublon de code Massar' : e.message); }
+  });
+
+  api.get('/import/history', (req, res) => {
+    if (!canImport(req.user)) return err(res, 403, 'Accès refusé');
+    res.json(db.prepare('SELECT r.*, u.name AS author, y.label AS year FROM import_runs r LEFT JOIN users u ON u.id=r.user_id LEFT JOIN years y ON y.id=r.year_id ORDER BY r.id DESC LIMIT 100').all());
   });
 
   /* sauvegardes (admin) */
